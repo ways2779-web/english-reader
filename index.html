@@ -20,6 +20,22 @@
   button.icon{padding:4px 9px}
   main{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:20px;max-width:1280px;margin:0 auto;padding:20px}
   @media (max-width:900px){main{grid-template-columns:1fr}}
+  .sheet-x{display:none}
+  @media (max-width:900px){
+    main{padding:10px}
+    #reader{padding:18px 16px;font-size:18px}
+    aside{position:static;max-height:none;overflow:visible}
+    #panel{position:fixed;left:0;right:0;bottom:0;z-index:15;max-height:55vh;border-radius:16px 16px 0 0;
+      box-shadow:0 -8px 30px rgba(0,0,0,.18);padding:14px 16px calc(16px + env(safe-area-inset-bottom));display:none}
+    #panel.open{display:block}
+    .sheet-x{display:block;position:sticky;top:0;float:right;margin:-4px -6px 0 8px;font-size:16px;padding:4px 12px;z-index:1}
+    body.sheet-open main{padding-bottom:58vh}
+    header{position:static;padding:8px 10px;gap:6px}
+    header h1{font-size:15px;width:100%}
+    header button{padding:4px 9px;font-size:13px}
+    .legend{font-size:12px;gap:4px}
+    .legend label{padding:2px 6px}
+  }
   .card{background:var(--paper);border:1px solid var(--line);border-radius:12px}
   #editor{width:100%;min-height:60vh;border:0;background:transparent;padding:24px;font:17px/1.8 Georgia,"Times New Roman",serif;resize:vertical;outline:none;color:var(--ink)}
   #reader{padding:28px 36px;font:19px/1.9 Georgia,"Times New Roman",serif;min-height:60vh}
@@ -457,7 +473,8 @@ async function explain(text, context){
   const kind = words === 1 ? '单词' : words <= 6 ? '词组' : '句子';
   const ai = aiReady();
 
-  panel.innerHTML = `
+  panel.classList.add('open'); document.body.classList.add('sheet-open'); panel.scrollTop = 0;
+  panel.innerHTML = `<button class="sheet-x" data-close="1" title="关闭">✕</button>
     <div><span class="tag">${kind}</span></div>
     <div class="sel-text ${words>6?'long':''}">${esc(text)}</div>
     <div class="row" id="phonRow"></div>
@@ -522,6 +539,7 @@ async function explain(text, context){
 
 panel.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.close){ panel.classList.remove('open'); document.body.classList.remove('sheet-open'); return; }
   if (b.dataset.say) speak(b.dataset.say, !!b.dataset.slow);
   if (b.dataset.save){ addVocab(b.dataset.save, $('#tr')?.textContent || ''); b.textContent = '✅ 已加入'; }
 });
@@ -544,16 +562,20 @@ function getSelectionInfo(){
   return { text, context: inPanel ? text : context, inPanel, rect: range.getBoundingClientRect() };
 }
 
+// 手机/平板：触屏
+const touchUI = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 function placeBubble(rect){
   const bw = bubble.offsetWidth;
   bubble.style.left = Math.max(8, Math.min(innerWidth - bw - 8, rect.left + rect.width/2 - bw/2 + scrollX)) + 'px';
-  const above = rect.top + scrollY - bubble.offsetHeight - 8;
-  bubble.style.top = (above < scrollY + 4 ? rect.bottom + scrollY + 8 : above) + 'px';
+  const above = rect.top + scrollY - bubble.offsetHeight - 8, below = rect.bottom + scrollY + 14;
+  // 手机上系统的「拷贝」菜单在选区上方，浮条放到下方避开
+  bubble.style.top = (touchUI || above < scrollY + 4 ? below : above) + 'px';
 }
 let bubbleReq = 0;
 function onSelect(){ setTimeout(() => {
   const info = getSelectionInfo();
   if (!info){ bubble.style.display = 'none'; return; }
+  if (current && current.text === info.text && bubble.style.display === 'flex'){ placeBubble(info.rect); return; }
   current = info;
   const trBox = $('#bubbleTr');
   trBox.textContent = '';
@@ -562,6 +584,12 @@ function onSelect(){ setTimeout(() => {
   if (!info.inPanel){
     // 文章里：选中什么都直接讲解
     explain(info.text, info.context);
+    if (touchUI && innerWidth <= 900){
+      // 手机：讲解从底部弹出（里面已有发音按钮），不再显示浮条；把选中的文字滚到弹窗上方
+      bubble.style.display = 'none';
+      const target = innerHeight * 0.3;
+      if (info.rect.top > innerHeight * 0.42 || info.rect.top < 0) scrollBy({ top: info.rect.top - target, behavior:'smooth' });
+    }
   } else {
     // 讲解栏里：浮条直接显示翻译，不覆盖当前讲解
     const req = ++bubbleReq;
@@ -576,6 +604,13 @@ function onSelect(){ setTimeout(() => {
 }, 10); }
 reader.addEventListener('mouseup', onSelect);
 panel.addEventListener('mouseup', e => { if (!e.target.closest('button')) onSelect(); });
+// 手机上长按选词不会触发 mouseup，改为监听选区变化（拖动选区手柄时等停下来再处理）
+let selTimer = 0;
+document.addEventListener('selectionchange', () => {
+  if (!touchUI) return;
+  clearTimeout(selTimer);
+  selTimer = setTimeout(onSelect, 450);
+});
 
 bubble.addEventListener('mousedown', e => e.preventDefault());
 bubble.addEventListener('click', e => {
@@ -585,7 +620,7 @@ bubble.addEventListener('click', e => {
   if (act === 'speak') speak(current.text);
   if (act === 'slow') speak(current.text, true);
 });
-document.addEventListener('mousedown', e => { if (!bubble.contains(e.target)) bubble.style.display = 'none'; });
+document.addEventListener('mousedown', e => { if (!bubble.contains(e.target)){ bubble.style.display = 'none'; current = null; } });
 
 /* ---------------- 生词本 ---------------- */
 function addVocab(word, meaning){
