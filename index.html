@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>英文阅读助手</title>
+<style>
+  :root{
+    --bg:#f6f4ef; --paper:#fffdf8; --ink:#1f2328; --muted:#6b7280; --line:#e5e1d8;
+    --accent:#2f6fde; --accent-soft:#e8f0fd; --hl:#fff1b8; --ok:#1a7f4b;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif}
+  header{display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--paper);position:sticky;top:0;z-index:5}
+  header h1{font-size:17px;margin:0;font-weight:600}
+  header .sp{flex:1}
+  button{font:inherit;border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer;color:var(--ink)}
+  button:hover{border-color:#c9c3b6}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.icon{padding:4px 9px}
+  main{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:20px;max-width:1280px;margin:0 auto;padding:20px}
+  @media (max-width:900px){main{grid-template-columns:1fr}}
+  .card{background:var(--paper);border:1px solid var(--line);border-radius:12px}
+  #editor{width:100%;min-height:60vh;border:0;background:transparent;padding:24px;font:17px/1.8 Georgia,"Times New Roman",serif;resize:vertical;outline:none;color:var(--ink)}
+  #reader{padding:28px 36px;font:19px/1.9 Georgia,"Times New Roman",serif;min-height:60vh}
+  #reader p{margin:0 0 1.1em}
+  #reader .s{border-radius:3px;transition:background .15s}
+  #reader .s.reading{background:var(--hl)}
+  #reader ::selection{background:#cfe0ff}
+  .hint{color:var(--muted);font-size:13px;padding:0 24px 16px}
+  aside{position:sticky;top:76px;align-self:start;max-height:calc(100vh - 96px);display:flex;flex-direction:column;gap:12px}
+  #panel{padding:18px;overflow:auto}
+  #panel .empty{color:var(--muted);text-align:center;padding:40px 10px}
+  .sel-text{font:600 20px/1.4 Georgia,serif;word-break:break-word}
+  .sel-text.long{font-size:16px;font-weight:500}
+  .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:99px;background:var(--accent-soft);color:var(--accent);margin-right:6px}
+  .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+  .phon{color:var(--muted);font-family:"Lucida Sans Unicode",sans-serif}
+  .sec{margin-top:16px}
+  .sec h3{font-size:13px;color:var(--muted);font-weight:600;margin:0 0 6px;letter-spacing:.5px}
+  .trans{font-size:16px}
+  .pos{font-style:italic;color:var(--accent);margin-right:6px}
+  ul.defs{margin:4px 0;padding-left:20px}
+  ul.defs li{margin:3px 0}
+  .ex{color:var(--muted);font-style:italic}
+  .ai{white-space:normal;font-size:14.5px}
+  .ai h4{margin:12px 0 4px;font-size:14px}
+  .ai p{margin:4px 0}
+  .ai ul{margin:4px 0;padding-left:20px}
+  .loading{color:var(--muted);font-size:13px}
+  .err{color:#b42318;font-size:13px}
+  aside{overflow:auto}
+  #panel{flex-shrink:0;max-height:55vh}
+  #freq{padding:12px 14px}
+  .tabs{display:flex;gap:4px;margin-bottom:8px}
+  .tabs button{flex:1;padding:5px 6px;font-size:13px;border-radius:7px}
+  .tabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  #freqList{max-height:32vh;overflow:auto}
+  .fitem{display:flex;align-items:baseline;gap:8px;padding:5px 4px;border-bottom:1px dashed var(--line);cursor:pointer;font-size:14px;border-radius:6px}
+  .fitem:hover{background:var(--accent-soft)}
+  .fitem .w{font-weight:600;font-family:Georgia,serif}
+  .fitem .c{margin-left:auto;color:var(--muted);font-size:12px;white-space:nowrap}
+  .fitem.sent{display:block;font-family:Georgia,serif;line-height:1.5}
+  .fitem.sent .c{display:block;margin:2px 0 0}
+  ::highlight(freq){background:#ffd86b}
+  #vocab{padding:14px 18px;max-height:30vh;overflow:auto;flex-shrink:0}
+  #vocab h3{margin:0 0 8px;font-size:14px}
+  .vitem{display:flex;gap:8px;align-items:baseline;padding:4px 0;border-bottom:1px dashed var(--line);font-size:14px}
+  .vitem b{cursor:pointer}
+  .vitem span{color:var(--muted);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .vitem button{border:0;background:none;color:var(--muted);padding:0 4px}
+  #bubble{position:absolute;display:none;z-index:20;background:var(--ink);color:#fff;border-radius:8px;padding:4px;gap:2px;box-shadow:0 4px 16px rgba(0,0,0,.2)}
+  #bubble button{background:none;border:0;color:#fff;padding:4px 10px;font-size:13px}
+  #bubble button:hover{background:rgba(255,255,255,.15)}
+  #bubble{flex-wrap:wrap;max-width:min(380px,92vw)}
+  #bubbleTr{width:100%;padding:4px 10px 6px;font-size:14px;line-height:1.5;border-top:1px solid rgba(255,255,255,.15);margin-top:2px}
+  #bubbleTr:empty{display:none}
+  button.say{border:0;background:none;padding:0 4px;cursor:pointer;font-style:normal;font-size:14px;vertical-align:baseline}
+  button.say:hover{background:var(--accent-soft);border-radius:4px}
+  dialog{border:1px solid var(--line);border-radius:12px;padding:20px;max-width:460px;width:92vw}
+  dialog label{display:block;font-size:13px;color:var(--muted);margin:12px 0 4px}
+  dialog input,dialog select{width:100%;font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px}
+  dialog .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+  .small{font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <h1>📖 英文阅读助手</h1>
+  <button id="modeBtn" class="primary">开始阅读</button>
+  <button id="readAllBtn" title="Google 发音朗读全文">🔊 朗读全文</button>
+  <button id="stopBtn" title="停止朗读">⏹</button>
+  <span class="sp"></span>
+  <button id="settingsBtn">⚙️ 设置</button>
+</header>
+
+<main>
+  <section class="card">
+    <div id="editWrap">
+      <textarea id="editor" placeholder="把英文文章粘贴到这里，然后点「开始阅读」…"></textarea>
+      <div class="hint">提示：粘贴后点上方「开始阅读」。阅读模式里选中单词、词组或句子即可看讲解；双击单词也行。</div>
+    </div>
+    <div id="reader" hidden></div>
+  </section>
+
+  <aside>
+    <div id="panel" class="card"><div class="empty">在左侧文章里<b>选中</b>单词、词组或句子<br>这里会显示讲解 ✨</div></div>
+    <div id="freq" class="card">
+      <div class="tabs">
+        <button data-tab="words" class="on">高频单词</button>
+        <button data-tab="phrases">高频词组</button>
+        <button data-tab="sents">重点句子</button>
+      </div>
+      <div id="freqList"></div>
+    </div>
+    <div id="vocab" class="card"></div>
+  </aside>
+</main>
+
+<div id="bubble">
+  <button data-act="explain">📘 讲解</button>
+  <button data-act="speak">🔊 发音</button>
+  <button data-act="slow">🐢 慢速</button>
+  <div id="bubbleTr"></div>
+</div>
+
+<dialog id="settings">
+  <h3 style="margin:0">设置</h3>
+  <label>口音</label>
+  <select id="accent">
+    <option value="en-US">美式 (en-US)</option>
+    <option value="en-GB">英式 (en-GB)</option>
+  </select>
+  <label>AI 讲解（语法拆解、用法、例句）</label>
+  <select id="aiProvider">
+    <option value="gemini">Google Gemini（免费额度）</option>
+    <option value="claude">Claude（API 按用量付费）</option>
+    <option value="none">关闭 AI 讲解</option>
+  </select>
+  <div id="grpGemini">
+    <label>Gemini API Key</label>
+    <input id="geminiKey" type="password" placeholder="粘贴 AI Studio 复制的 Key">
+    <div class="small" style="margin-top:6px">在 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> 免费申请，不用绑卡。</div>
+    <label>Gemini 模型</label>
+    <input id="geminiModel" placeholder="gemini-flash-latest">
+    <div class="small" style="margin-top:6px">一般不用改。如果提示模型不存在，换成 AI Studio 里列出的其他 Flash 模型名。</div>
+  </div>
+  <div id="grpClaude">
+    <label>Claude API Key</label>
+    <input id="apiKey" type="password" placeholder="sk-ant-...">
+  </div>
+  <div class="small" style="margin-top:10px">Key 只保存在你这台电脑的浏览器里（localStorage）。不开 AI 也能用：Google 翻译 + 词典。</div>
+  <div class="actions">
+    <button id="setCancel">取消</button>
+    <button id="setSave" class="primary">保存</button>
+  </div>
+</dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = {
+  get(k, d){ try{ return JSON.parse(localStorage.getItem('er_'+k)) ?? d }catch{ return d } },
+  set(k, v){ try{ localStorage.setItem('er_'+k, JSON.stringify(v)) }catch{} }
+};
+
+const SAMPLE = `The habit of reading is one of the greatest resources of mankind. We enjoy reading books that belong to us much more than if they are borrowed. A borrowed book is like a guest in the house; it must be treated with punctiliousness, with a certain considerate formality.
+
+Learning a new language takes time, but it pays off in the long run. Instead of looking up every unfamiliar word, try to figure out its meaning from the context first. When you come across a useful phrase, write it down and use it as soon as you can.`;
+
+/* ---------------- 编辑 / 阅读模式 ---------------- */
+const editor = $('#editor'), reader = $('#reader');
+editor.value = store.get('article', SAMPLE);
+let reading = false;
+
+function splitSentences(p){
+  // 简单的句子切分，保留标点
+  return p.match(/[^.!?]+(?:[.!?]+["')\]]*|$)\s*/g) || [p];
+}
+function renderReader(){
+  const paras = editor.value.split(/\n\s*\n|\n/).map(s=>s.trim()).filter(Boolean);
+  reader.innerHTML = paras.map(p =>
+    '<p>' + splitSentences(p).map(s => `<span class="s">${esc(s)}</span>`).join('') + '</p>'
+  ).join('');
+}
+function setMode(r){
+  reading = r;
+  if (r){ store.set('article', editor.value); renderReader(); analyze(); }
+  $('#editWrap').hidden = r; reader.hidden = !r;
+  $('#modeBtn').textContent = r ? '✏️ 编辑文章' : '开始阅读';
+  $('#modeBtn').classList.toggle('primary', !r);
+}
+$('#modeBtn').onclick = () => setMode(!reading);
+editor.addEventListener('input', () => store.set('article', editor.value));
+
+/* ---------------- 发音：Google TTS，失败回退系统语音 ---------------- */
+let audio = new Audio();
+let speakQueue = [], speakToken = 0;
+const accent = () => store.get('accent', 'en-US');
+
+function chunkText(text, max = 180){
+  const words = text.replace(/\s+/g,' ').trim().split(' ');
+  const out = []; let cur = '';
+  for (const w of words){
+    if ((cur + ' ' + w).trim().length > max){ if (cur) out.push(cur); cur = w; }
+    else cur = (cur + ' ' + w).trim();
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+function googleTTSUrl(text, slow){
+  const p = new URLSearchParams({ ie:'UTF-8', client:'tw-ob', tl: accent(), q: text, ttsspeed: slow ? '0.3' : '1' });
+  return 'https://translate.google.com/translate_tts?' + p;
+}
+function stopSpeak(){
+  speakToken++; speakQueue = [];
+  audio.pause(); speechSynthesis.cancel();
+  document.querySelectorAll('.s.reading').forEach(e=>e.classList.remove('reading'));
+}
+function speakFallback(text, slow){
+  return new Promise(res => {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = accent(); u.rate = slow ? 0.6 : 1;
+    const v = speechSynthesis.getVoices().find(v => v.lang === accent());
+    if (v) u.voice = v;
+    u.onend = u.onerror = res;
+    speechSynthesis.speak(u);
+  });
+}
+function playOne(text, slow, token){
+  return new Promise(res => {
+    if (token !== speakToken) return res();
+    audio = new Audio();
+    audio.referrerPolicy = 'no-referrer';
+    audio.src = googleTTSUrl(text, slow);
+    audio.onended = res;
+    audio.onerror = () => speakFallback(text, slow).then(res);
+    audio.play().catch(() => speakFallback(text, slow).then(res));
+  });
+}
+async function speak(text, slow = false, el = null){
+  stopSpeak();
+  const token = speakToken;
+  for (const c of chunkText(text)){
+    if (token !== speakToken) return;
+    await playOne(c, slow, token);
+  }
+}
+async function readAll(){
+  if (!reading) setMode(true);
+  stopSpeak();
+  const token = speakToken;
+  for (const s of reader.querySelectorAll('.s')){
+    if (token !== speakToken) return;
+    s.classList.add('reading');
+    s.scrollIntoView({block:'center', behavior:'smooth'});
+    for (const c of chunkText(s.textContent)){
+      if (token !== speakToken) break;
+      await playOne(c, false, token);
+    }
+    s.classList.remove('reading');
+  }
+}
+$('#readAllBtn').onclick = readAll;
+$('#stopBtn').onclick = stopSpeak;
+
+/* ---------------- 数据来源 ---------------- */
+async function gTranslate(text){
+  // Google 翻译（含词性释义、英文定义、例句）
+  const u = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN'
+    + '&dt=t&dt=bd&dt=md&dt=ex&dt=rm&dj=1&q=' + encodeURIComponent(text);
+  const r = await fetch(u);
+  if (!r.ok) throw new Error('Google 翻译请求失败 ' + r.status);
+  return r.json();
+}
+async function dictLookup(word){
+  const r = await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(word));
+  if (!r.ok) return null;
+  return r.json();
+}
+const DEFAULT_GEMINI = 'gemini-flash-latest';
+const aiProvider = () => store.get('aiProvider', store.get('apiKey','') ? 'claude' : 'gemini');
+const aiReady = () => {
+  const p = aiProvider();
+  return (p === 'gemini' && store.get('geminiKey','')) || (p === 'claude' && store.get('apiKey','')) ? p : null;
+};
+const aiName = p => p === 'gemini' ? 'Gemini' : 'Claude';
+const aiCache = new Map();
+
+function aiPrompt(text, context){
+  const n = text.split(/\s+/).length;
+  const kind = n === 1 ? '单词' : n <= 6 ? '词组' : '句子';
+  return `我是中文母语的英语学习者。请用中文讲解下面这个英文${kind}，结合它在原文中的语境。
+
+要讲解的内容："${text}"
+原文语境："${context}"
+
+要求（用简洁的 Markdown，小标题用 ####，内容用短列表）：
+- 如果是单词/词组：语境中的意思、常见搭配和用法、易混淆点、2 个简单例句（英文例句单独一行，下一行写中文）。
+- 如果是句子：自然的中文翻译、句子结构拆解（主干、从句、修饰成分）、重点语法、重点词汇。
+不要寒暄，直接讲。`;
+}
+
+async function askGemini(prompt, onText){
+  const key = store.get('geminiKey',''), model = store.get('geminiModel','') || DEFAULT_GEMINI;
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
+    method:'POST',
+    headers:{ 'content-type':'application/json', 'x-goog-api-key': key },
+    body: JSON.stringify({ contents:[{ role:'user', parts:[{ text: prompt }] }], generationConfig:{ maxOutputTokens: 4096 } })
+  });
+  if (!r.ok){
+    let msg = ''; try{ msg = (await r.json())?.error?.message || '' }catch{}
+    if (r.status === 429) throw new Error('Gemini 免费额度用完了或请求太快，等一会儿再试（每分钟/每天都有次数限制）。');
+    if (r.status === 400 && /api key/i.test(msg)) throw new Error('Gemini API Key 无效，请在「⚙️ 设置」里检查。');
+    if (r.status === 404) throw new Error(`找不到模型「${model}」，请在「⚙️ 设置」里换一个模型名。`);
+    throw new Error('Gemini 请求失败（' + r.status + '）' + (msg ? '：' + msg : ''));
+  }
+  // 读取 SSE 流，边收边显示
+  const reader = r.body.getReader(), dec = new TextDecoder();
+  let buf = '', out = '';
+  for (;;){
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream:true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0){
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      if (!line.startsWith('data:')) continue;
+      try{
+        const j = JSON.parse(line.slice(5));
+        for (const part of j.candidates?.[0]?.content?.parts || []) if (part.text && !part.thought) out += part.text;
+        onText?.(out);
+      }catch{}
+    }
+  }
+  if (!out) throw new Error('Gemini 没有返回内容，可能被安全过滤了，换一段试试。');
+  return out;
+}
+
+async function askClaudeAPI(prompt){
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method:'POST',
+    headers:{
+      'content-type':'application/json',
+      'x-api-key': store.get('apiKey',''),
+      'anthropic-version':'2023-06-01',
+      'anthropic-dangerous-direct-browser-access':'true'
+    },
+    body: JSON.stringify({ model:'claude-sonnet-5-5', max_tokens:1200, messages:[{role:'user', content:prompt}] })
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j?.error?.message || ('Claude 请求失败 ' + r.status));
+  return j.content.filter(b => b.type === 'text').map(b => b.text).join('\n');
+}
+
+async function askAI(text, context, onText){
+  const p = aiReady(); if (!p) return null;
+  const key = p + '\u0001' + text + '\u0001' + context;
+  if (aiCache.has(key)) return aiCache.get(key);
+  const prompt = aiPrompt(text, context);
+  const out = p === 'gemini' ? await askGemini(prompt, onText) : await askClaudeAPI(prompt);
+  aiCache.set(key, out);
+  return out;
+}
+function engRun(raw){
+  // 找出一行里最长的英文片段（≥3 个词才算例句），用来加发音按钮
+  const runs = raw.replace(/\*\*|`/g,'').match(/[A-Za-z][A-Za-z0-9'’,;:!?.\-–() ]*[A-Za-z0-9.!?)]/g) || [];
+  const best = runs.sort((a,b) => b.length - a.length)[0] || '';
+  return best.trim().split(/\s+/).length >= 3 ? best.trim() : '';
+}
+function md(s){
+  // 极简 Markdown 渲染（每行先转义）
+  let html = '', inList = false;
+  for (const raw of String(s).split('\n')){
+    let l = esc(raw).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`(.+?)`/g,'<code>$1</code>');
+    const en = engRun(raw);
+    const btn = en ? ` <button class="say" data-say="${esc(en)}" title="朗读">🔊</button>` : '';
+    if (/^\s*([-*]|\d+\.)\s+/.test(l)){ if(!inList){html+='<ul>';inList=true} html += '<li>'+l.replace(/^\s*([-*]|\d+\.)\s+/,'')+btn+'</li>'; continue; }
+    if (inList){ html+='</ul>'; inList=false; }
+    if (/^#{1,6}\s/.test(l)) html += '<h4>'+l.replace(/^#+\s/,'')+'</h4>';
+    else if (l.trim()) html += '<p>'+l+btn+'</p>';
+  }
+  if (inList) html += '</ul>';
+  return html;
+}
+
+/* ---------------- 讲解面板 ---------------- */
+const panel = $('#panel');
+let lastReq = 0;
+
+function speakBtns(text){
+  return `<button class="icon" data-say="${esc(text)}">🔊 发音</button>
+          <button class="icon" data-say="${esc(text)}" data-slow="1">🐢 慢速</button>
+          <button class="icon" data-save="${esc(text)}">⭐ 加入生词本</button>`;
+}
+
+async function explain(text, context){
+  text = text.replace(/\s+/g,' ').trim().replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9.!?']+$/g,'');
+  if (!text) return;
+  const req = ++lastReq;
+  const words = text.split(' ').length;
+  const kind = words === 1 ? '单词' : words <= 6 ? '词组' : '句子';
+  const ai = aiReady();
+
+  panel.innerHTML = `
+    <div><span class="tag">${kind}</span></div>
+    <div class="sel-text ${words>6?'long':''}">${esc(text)}</div>
+    <div class="row" id="phonRow"></div>
+    <div class="row">${speakBtns(text)}</div>
+    <div class="sec"><h3>中文翻译</h3><div id="tr" class="trans loading">翻译中…</div></div>
+    ${context && words <= 6 && context.trim() !== text ? `<div class="sec"><h3>原文语境</h3>
+      <div class="ex" style="font-style:normal">${esc(context.trim())}
+      <button class="icon" data-say="${esc(context.trim())}" title="朗读这句">🔊</button></div>
+      <div id="ctxTr" class="small"></div></div>` : ''}
+    <div id="dictSec"></div>
+    <div class="sec"><h3>AI 讲解</h3><div id="aiBox" class="ai">${
+      ai ? `<span class="loading">${aiName(ai)} 正在讲解…</span>`
+         : aiProvider() === 'none' ? '<span class="small">AI 讲解已关闭，可在「⚙️ 设置」里打开。</span>'
+         : `<span class="small">在「⚙️ 设置」里填入 ${aiName(aiProvider())} API Key，就能看到语法拆解、用法和例句。</span>`}</div></div>`;
+
+  // 1) Google 翻译
+  gTranslate(text).then(g => {
+    if (req !== lastReq) return;
+    const tr = (g.sentences||[]).map(s => s.trans).filter(Boolean).join('');
+    $('#tr').classList.remove('loading');
+    $('#tr').textContent = tr || '（无结果）';
+    let html = '';
+    if (g.dict?.length){
+      html += '<div class="sec"><h3>词性释义</h3>' + g.dict.map(d =>
+        `<div><span class="pos">${esc(d.pos)}</span>${esc(d.terms.slice(0,6).join('；'))}</div>`).join('') + '</div>';
+    }
+    if (words <= 3 && g.definitions?.length){
+      html += '<div class="sec"><h3>英文释义</h3>' + g.definitions.map(d =>
+        `<div><span class="pos">${esc(d.pos)}</span><ul class="defs">${d.entry.slice(0,3).map(e =>
+          `<li>${esc(e.gloss)}${e.example?`<div class="ex">“${esc(e.example)}” <button class="say" data-say="${esc(e.example)}" title="朗读例句">🔊</button></div>`:''}</li>`).join('')}</ul></div>`).join('') + '</div>';
+    }
+    if (words <= 3 && g.examples?.example?.length){
+      html += '<div class="sec"><h3>例句</h3><ul class="defs">' + g.examples.example.slice(0,3).map(e =>
+        { const plain = e.text.replace(/<[^>]*>/g,'');   // Google 例句自带 <b> 高亮：转义后只保留 <b>
+          const shown = esc(plain === e.text ? plain : e.text).replace(/&lt;(\/?)b&gt;/g,'<$1b>');
+          return `<li class="ex">${shown} <button class="say" data-say="${esc(plain)}" title="朗读例句">🔊</button></li>`; }).join('') + '</ul></div>';
+    }
+    $('#dictSec').insertAdjacentHTML('beforeend', html);
+  }).catch(e => { if (req===lastReq){ $('#tr').className='err'; $('#tr').textContent = e.message; }});
+
+  // 1b) 原文语境整句翻译
+  if ($('#ctxTr')) gTranslate(context.trim()).then(g => {
+    if (req === lastReq && $('#ctxTr')) $('#ctxTr').textContent = (g.sentences||[]).map(s => s.trans).filter(Boolean).join('');
+  }).catch(()=>{});
+
+  // 2) 单词：音标（Free Dictionary）
+  if (words === 1){
+    dictLookup(text.toLowerCase()).then(d => {
+      if (req !== lastReq || !d) return;
+      const ph = d[0].phonetics?.find(p => p.text)?.text || d[0].phonetic;
+      if (ph) $('#phonRow').innerHTML = `<span class="phon">${esc(ph)}</span>`;
+    }).catch(()=>{});
+  }
+
+  // 3) AI 讲解
+  if (ai){
+    askAI(text, context, partial => { if (req === lastReq) $('#aiBox').innerHTML = md(partial); }).then(a => {
+      if (req === lastReq && a) $('#aiBox').innerHTML = md(a);
+    }).catch(e => { if (req===lastReq) $('#aiBox').innerHTML = `<span class="err">${esc(e.message)}</span>`; });
+  }
+}
+
+panel.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.say) speak(b.dataset.say, !!b.dataset.slow);
+  if (b.dataset.save){ addVocab(b.dataset.save, $('#tr')?.textContent || ''); b.textContent = '✅ 已加入'; }
+});
+
+/* ---------------- 选中文本 ---------------- */
+const bubble = $('#bubble');
+let current = null;
+
+function getSelectionInfo(){
+  const sel = getSelection();
+  if (!sel.rangeCount || sel.isCollapsed) return null;
+  const text = sel.toString().trim();
+  if (!text || !/[A-Za-z]/.test(text)) return null;
+  const range = sel.getRangeAt(0);
+  const inReader = reader.contains(range.commonAncestorContainer);
+  const inPanel = panel.contains(range.commonAncestorContainer);
+  if (!inReader && !inPanel) return null;
+  const node = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+  const context = node.closest('.s')?.textContent || node.closest('p')?.textContent || text;
+  return { text, context: inPanel ? text : context, inPanel, rect: range.getBoundingClientRect() };
+}
+
+function placeBubble(rect){
+  const bw = bubble.offsetWidth;
+  bubble.style.left = Math.max(8, Math.min(innerWidth - bw - 8, rect.left + rect.width/2 - bw/2 + scrollX)) + 'px';
+  const above = rect.top + scrollY - bubble.offsetHeight - 8;
+  bubble.style.top = (above < scrollY + 4 ? rect.bottom + scrollY + 8 : above) + 'px';
+}
+let bubbleReq = 0;
+function onSelect(){ setTimeout(() => {
+  const info = getSelectionInfo();
+  if (!info){ bubble.style.display = 'none'; return; }
+  current = info;
+  const trBox = $('#bubbleTr');
+  trBox.textContent = '';
+  bubble.style.display = 'flex';
+  placeBubble(info.rect);
+  if (!info.inPanel){
+    // 文章里：选中什么都直接讲解
+    explain(info.text, info.context);
+  } else {
+    // 讲解栏里：浮条直接显示翻译，不覆盖当前讲解
+    const req = ++bubbleReq;
+    trBox.textContent = '翻译中…';
+    placeBubble(info.rect);
+    gTranslate(info.text).then(g => {
+      if (req !== bubbleReq) return;
+      trBox.textContent = (g.sentences||[]).map(s => s.trans).filter(Boolean).join('') || '（无结果）';
+      placeBubble(info.rect);
+    }).catch(() => { if (req === bubbleReq) trBox.textContent = '翻译失败'; });
+  }
+}, 10); }
+reader.addEventListener('mouseup', onSelect);
+panel.addEventListener('mouseup', e => { if (!e.target.closest('button')) onSelect(); });
+
+bubble.addEventListener('mousedown', e => e.preventDefault());
+bubble.addEventListener('click', e => {
+  const act = e.target.closest('button')?.dataset.act;
+  if (!act || !current) return;
+  if (act === 'explain') explain(current.text, current.context);
+  if (act === 'speak') speak(current.text);
+  if (act === 'slow') speak(current.text, true);
+});
+document.addEventListener('mousedown', e => { if (!bubble.contains(e.target)) bubble.style.display = 'none'; });
+
+/* ---------------- 生词本 ---------------- */
+function addVocab(word, meaning){
+  const list = store.get('vocab', []).filter(v => v.w.toLowerCase() !== word.toLowerCase());
+  list.unshift({ w: word, m: meaning, t: Date.now() });
+  store.set('vocab', list); renderVocab();
+}
+function renderVocab(){
+  const list = store.get('vocab', []);
+  $('#vocab').innerHTML = `<h3>⭐ 生词本（${list.length}）</h3>` + (list.length ? list.map((v,i) =>
+    `<div class="vitem"><b data-i="${i}" title="点击查看讲解">${esc(v.w)}</b><span>${esc(v.m)}</span>
+     <button data-say="${esc(v.w)}" title="发音">🔊</button><button data-del="${i}" title="删除">✕</button></div>`).join('')
+    : '<div class="small">选中内容后点「⭐ 加入生词本」</div>');
+}
+$('#vocab').addEventListener('click', e => {
+  const t = e.target;
+  if (t.dataset.say) speak(t.dataset.say);
+  if (t.dataset.del){ const l = store.get('vocab', []); l.splice(+t.dataset.del, 1); store.set('vocab', l); renderVocab(); }
+  if (t.dataset.i){ const v = store.get('vocab', [])[+t.dataset.i]; explain(v.w, v.w); }
+});
+renderVocab();
+
+/* ---------------- 高频分析：单词 / 词组 / 重点句子 ---------------- */
+const STOP = new Set(`a an the and or but if then so as of at by for with about against between into through during before after above below to from up down in out on off over under again further once here there when where why how all any both each few more most other some such no nor not only own same than too very can will just don should now i me my myself we our ours you your yours he him his she her hers it its they them their what which who whom this that these those am is are was were be been being have has had having do does did doing would could ought shall may might must also one two us let get got like much many well even still yet ever never always often s t re ve ll d m into upon onto per via etc mr mrs ms`.split(/\s+/));
+
+// 常见短语动词、固定搭配（会识别各种词形，如 looked up / looking up）
+const PHRASES = `look up|look for|look after|look forward to|look into|look out|figure out|find out|carry out|point out|work out|turn out|give up|give in|take off|take on|take over|take part in|take place|take care of|take advantage of|make up|make sure|make sense|make use of|make a decision|pay off|pay attention to|come across|come up with|come back|come out|go on|go through|go over|get up|get along with|get rid of|get used to|get over|put off|put on|put up with|set up|set out|run out of|bring up|bring about|break down|break out|call off|keep up with|keep in mind|write down|write it down|turn on|turn off|turn down|deal with|depend on|rely on|focus on|belong to|be able to|be about to|be used to|used to|in the long run|in order to|as soon as|as well as|as long as|as a result|at least|at first|at last|at the same time|by the way|in fact|in addition|in general|in other words|in terms of|instead of|because of|according to|such as|a lot of|lots of|a number of|a great deal of|each other|one another|more and more|no longer|not only|but also|rather than|so that|even though|even if|on the other hand|for example|for instance|in spite of|thanks to|due to|up to|all over|from time to time|sooner or later|over and over|kind of|sort of|tend to|try to|need to|have to`.split('|');
+const IRREG = {come:'came',take:'took|taken',get:'got|gotten',make:'made',go:'went|gone|goes',give:'gave|given',find:'found',bring:'brought',break:'broke|broken',run:'ran',write:'wrote|written',keep:'kept',pay:'paid',put:'put',set:'set',deal:'dealt',be:'am|is|are|was|were|been|being',have:'has|had|having',carry:'carried|carries|carrying',rely:'relied|relies|relying',try:'tried|tries|trying'};
+
+function phraseRegex(p){
+  const ws = p.split(' ');
+  const first = ws[0];
+  const forms = [first, first+'s', first+'es', first+'ed', first+'d', first+'ing', first.replace(/e$/,'')+'ing'];
+  if (IRREG[first]) forms.push(...IRREG[first].split('|'));
+  const head = `(?:${[...new Set(forms)].join('|')})`;
+  return new RegExp(`\\b${head}${ws.slice(1).map(w => '\\s+' + w).join('')}\\b`, 'gi');
+}
+function lemma(w){
+  if (w.length > 4 && w.endsWith('ies')) return w.slice(0,-3)+'y';
+  if (w.length > 4 && /(ss|sh|ch|x)es$/.test(w)) return w.slice(0,-2);
+  if (w.length > 3 && w.endsWith('s') && !/(ss|us|is)$/.test(w)) return w.slice(0,-1);
+  return w;
+}
+
+let freqData = { words:[], phrases:[], sents:[] }, freqTab = 'words';
+
+function analyze(){
+  const text = editor.value;
+  // 单词
+  const counts = new Map(), display = new Map();
+  for (const m of text.matchAll(/[A-Za-z][A-Za-z'-]*/g)){
+    const raw = m[0].toLowerCase().replace(/'s$/,'');
+    if (raw.length < 3 || STOP.has(raw)) continue;
+    const k = lemma(raw);
+    counts.set(k, (counts.get(k)||0) + 1);
+    if (!display.has(k) || raw.length < display.get(k).length) display.set(k, raw);
+  }
+  const words = [...counts].map(([k,c]) => ({ t: display.get(k), c, k }))
+    .sort((a,b) => b.c - a.c || b.t.length - a.t.length).slice(0, 40);
+
+  // 词组：内置搭配 + 文中重复出现的 2~3 词组合
+  const phrases = [];
+  for (const p of PHRASES){
+    const ms = text.match(phraseRegex(p));
+    if (ms) phrases.push({ t: ms[0].toLowerCase().replace(/\s+/g,' '), base: p, c: ms.length, known: true });
+  }
+  const toks = text.toLowerCase().match(/[a-z][a-z'-]*/g) || [];
+  const ng = new Map();
+  for (let n = 2; n <= 3; n++){
+    for (let i = 0; i + n <= toks.length; i++){
+      const g = toks.slice(i, i+n);
+      if (STOP.has(g[0]) || STOP.has(g[n-1])) continue;      // 不以虚词开头/结尾
+      if (g.every(w => STOP.has(w) || w.length < 3)) continue;
+      const key = g.join(' ');
+      ng.set(key, (ng.get(key)||0) + 1);
+    }
+  }
+  for (const [k,c] of ng){
+    if (c >= 2 && !phrases.some(p => p.t.includes(k) || k.includes(p.t))) phrases.push({ t:k, c, known:false });
+  }
+  phrases.sort((a,b) => b.c - a.c || (b.known - a.known));
+
+  // 重点句子：含高频词、固定搭配越多，得分越高
+  const top = new Map(words.slice(0, 20).map(w => [w.k, w.c]));
+  const sents = editor.value.split(/\n+/).flatMap(splitSentences).map(s => s.trim()).filter(s => s.split(/\s+/).length >= 5);
+  const scored = sents.map(s => {
+    const ws = (s.toLowerCase().match(/[a-z][a-z'-]*/g) || []).map(lemma);
+    let score = ws.reduce((a, w) => a + (top.get(w) ? Math.log2(1 + top.get(w)) : 0), 0);
+    const hits = phrases.filter(p => p.known && phraseRegex(p.base).test(s)).map(p => p.base);
+    score += hits.length * 2;
+    return { t: s, c: Math.round(score / Math.sqrt(ws.length || 1) * 10) / 10, hits };
+  }).sort((a,b) => b.c - a.c).slice(0, 10);
+
+  freqData = { words, phrases: phrases.slice(0, 40), sents: scored };
+  renderFreq();
+}
+
+function renderFreq(){
+  const list = freqData[freqTab];
+  const box = $('#freqList');
+  if (!list.length){ box.innerHTML = '<div class="small" style="padding:8px">文章里没有找到（文章太短时词组可能为空）</div>'; return; }
+  if (freqTab === 'sents'){
+    box.innerHTML = list.map((s,i) => `<div class="fitem sent" data-i="${i}">${esc(s.t)}
+      <span class="c">${s.hits.length ? '含搭配：' + esc(s.hits.join('、')) : '含多个高频词'}</span></div>`).join('');
+  } else {
+    box.innerHTML = list.map((w,i) => `<div class="fitem" data-i="${i}"><span class="w">${esc(w.t)}</span>
+      ${w.known ? '<span class="tag">固定搭配</span>' : ''}<span class="c">×${w.c}</span></div>`).join('');
+  }
+}
+
+function highlightInReader(item){
+  if (!window.CSS?.highlights) return;
+  CSS.highlights.delete('freq');
+  const re = freqTab === 'phrases' && item.known ? phraseRegex(item.base)
+           : freqTab === 'words' ? new RegExp(`\\b${item.t.replace(/[^a-z'-]/g,'')}(?:s|es|ed|d|ing)?\\b`, 'gi')
+           : null;
+  const ranges = [];
+  for (const span of reader.querySelectorAll('.s')){
+    const node = span.firstChild; if (!node) continue;
+    if (!re){ if (span.textContent.trim() === item.t){ const r = new Range(); r.selectNodeContents(span); ranges.push(r); } continue; }
+    const tre = freqTab === 'phrases' && !item.known ? new RegExp(`\\b${item.t.split(' ').join('\\s+')}\\b`, 'gi') : re;
+    tre.lastIndex = 0;
+    for (const m of node.textContent.matchAll(tre)){
+      const r = new Range(); r.setStart(node, m.index); r.setEnd(node, m.index + m[0].length); ranges.push(r);
+    }
+  }
+  if (ranges.length){
+    CSS.highlights.set('freq', new Highlight(...ranges));
+    ranges[0].startContainer.parentElement.scrollIntoView({ block:'center', behavior:'smooth' });
+  }
+}
+
+$('#freq .tabs').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  freqTab = b.dataset.tab;
+  document.querySelectorAll('#freq .tabs button').forEach(x => x.classList.toggle('on', x === b));
+  renderFreq();
+});
+$('#freqList').addEventListener('click', e => {
+  const el = e.target.closest('.fitem'); if (!el) return;
+  const item = freqData[freqTab][+el.dataset.i];
+  const term = freqTab === 'phrases' && item.known ? item.base : item.t;
+  // 用文中第一次出现的句子作为语境
+  const ctx = [...reader.querySelectorAll('.s')].map(s => s.textContent)
+    .find(s => s.toLowerCase().includes(item.t.toLowerCase())) || item.t;
+  highlightInReader(item);
+  explain(term, ctx);
+});
+
+/* ---------------- 设置 ---------------- */
+const dlg = $('#settings');
+function syncGroups(){
+  const p = $('#aiProvider').value;
+  $('#grpGemini').hidden = p !== 'gemini'; $('#grpClaude').hidden = p !== 'claude';
+}
+$('#aiProvider').onchange = syncGroups;
+$('#settingsBtn').onclick = () => {
+  $('#accent').value = accent();
+  $('#aiProvider').value = aiProvider();
+  $('#geminiKey').value = store.get('geminiKey','');
+  $('#geminiModel').value = store.get('geminiModel','');
+  $('#apiKey').value = store.get('apiKey','');
+  syncGroups(); dlg.showModal();
+};
+$('#setCancel').onclick = () => dlg.close();
+$('#setSave').onclick = () => {
+  store.set('accent', $('#accent').value);
+  store.set('aiProvider', $('#aiProvider').value);
+  store.set('geminiKey', $('#geminiKey').value.trim());
+  store.set('geminiModel', $('#geminiModel').value.trim());
+  store.set('apiKey', $('#apiKey').value.trim());
+  dlg.close();
+};
+
+setMode(true);
+</script>
+</body>
+</html>
