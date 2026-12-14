@@ -11,10 +11,10 @@
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif}
-  header{display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--paper);position:sticky;top:0;z-index:5}
+  header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--paper);position:sticky;top:0;z-index:5}
   header h1{font-size:17px;margin:0;font-weight:600}
   header .sp{flex:1}
-  button{font:inherit;border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer;color:var(--ink)}
+  button{white-space:nowrap;font:inherit;border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer;color:var(--ink)}
   button:hover{border-color:#c9c3b6}
   button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
   button.icon{padding:4px 9px}
@@ -26,6 +26,25 @@
   #reader p{margin:0 0 1.1em}
   #reader .s{border-radius:3px;transition:background .15s}
   #reader .s.reading{background:var(--hl)}
+  /* 高亮笔标注 */
+  #reader.marked{line-height:2.6}
+  #reader mark{background:none;color:inherit;position:relative;padding:0 1px;border-radius:2px;white-space:nowrap}
+  #reader mark.hw{background:linear-gradient(transparent 45%,#ffe066 45%)}
+  #reader mark.hp{background:linear-gradient(transparent 45%,#a8e6a1 45%)}
+  #reader mark[data-zh]::after{content:attr(data-zh);position:absolute;left:50%;top:100%;transform:translateX(-50%);
+    font:12px/1.2 -apple-system,"PingFang SC",sans-serif;color:#8a6d00;white-space:nowrap;pointer-events:none;margin-top:-2px}
+  #reader mark.hp[data-zh]::after{color:#2c7a2c}
+  #reader .s.key{background:linear-gradient(transparent 60%,#ffc9de 60%);border-radius:2px}
+  #reader .s.key[data-zh]::after{content:"↳ " attr(data-zh);display:block;margin:2px 0 8px;padding:4px 10px;border-left:3px solid #f07aa6;
+    background:#fff3f8;font:14px/1.6 -apple-system,"PingFang SC",sans-serif;color:#9c2a5a;border-radius:0 6px 6px 0}
+  #reader.hide-hw mark.hw, #reader.hide-hp mark.hp{background:none}
+  #reader.hide-hw mark.hw::after, #reader.hide-hp mark.hp::after{display:none}
+  #reader.hide-key .s.key{background:none}
+  #reader.hide-key .s.key::after{display:none}
+  .legend{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13px}
+  .legend label{display:flex;align-items:center;gap:4px;padding:3px 8px;border:1px solid var(--line);border-radius:99px;cursor:pointer;background:#fff;user-select:none}
+  .legend input{margin:0}
+  .legend .sw{width:14px;height:10px;border-radius:2px;display:inline-block}
   #reader ::selection{background:#cfe0ff}
   .hint{color:var(--muted);font-size:13px;padding:0 24px 16px}
   aside{position:sticky;top:76px;align-self:start;max-height:calc(100vh - 96px);display:flex;flex-direction:column;gap:12px}
@@ -90,6 +109,12 @@
   <button id="modeBtn" class="primary">开始阅读</button>
   <button id="readAllBtn" title="Google 发音朗读全文">🔊 朗读全文</button>
   <button id="stopBtn" title="停止朗读">⏹</button>
+  <div class="legend" id="legend" title="在原文中用高亮笔标出，并配上中文">
+    <span>🖍</span>
+    <label><input type="checkbox" data-m="hw"><span class="sw" style="background:#ffe066"></span>高频词 <span id="cntHw"></span></label>
+    <label><input type="checkbox" data-m="hp"><span class="sw" style="background:#a8e6a1"></span>词组 <span id="cntHp"></span></label>
+    <label><input type="checkbox" data-m="key"><span class="sw" style="background:#ffc9de"></span>重点句 <span id="cntKey"></span></label>
+  </div>
   <span class="sp"></span>
   <button id="settingsBtn">⚙️ 设置</button>
 </header>
@@ -633,6 +658,7 @@ function analyze(){
 
   freqData = { words, phrases: phrases.slice(0, 40), sents: scored };
   renderFreq();
+  applyMarks();
 }
 
 function renderFreq(){
@@ -648,6 +674,101 @@ function renderFreq(){
   }
 }
 
+/* ---------------- 原文高亮标注 + 中文 ---------------- */
+function rangeAt(el, start, end){
+  // 把元素内的字符位置换成 Range（文字可能被 <mark> 拆成多个节点）
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const r = new Range(); let pos = 0, n, setS = false;
+  while ((n = w.nextNode())){
+    const len = n.textContent.length;
+    if (!setS && start <= pos + len){ r.setStart(n, start - pos); setS = true; }
+    if (setS && end <= pos + len){ r.setEnd(n, end - pos); break; }
+    pos += len;
+  }
+  return r;
+}
+
+const zhCache = store.get('zhCache', {});
+async function translateMany(list){
+  // 批量翻译（一行一个），结果缓存在浏览器里
+  const todo = [...new Set(list)].filter(t => !zhCache[t]);
+  for (let i = 0; i < todo.length; i += 25){
+    const batch = todo.slice(i, i + 25);
+    try{
+      const g = await gTranslate(batch.join('\n'));
+      const lines = (g.sentences || []).map(x => x.trans || '').join('').split('\n').map(x => x.trim());
+      if (lines.length === batch.length) batch.forEach((t, k) => zhCache[t] = lines[k]);
+      else await Promise.all(batch.map(async t => { try{ const r = await gTranslate(t); zhCache[t] = (r.sentences||[]).map(x => x.trans||'').join('').trim(); }catch{} }));
+    }catch{}
+  }
+  const keys = Object.keys(zhCache);
+  if (keys.length > 3000) keys.slice(0, keys.length - 3000).forEach(k => delete zhCache[k]);
+  store.set('zhCache', zhCache);
+}
+
+const markOn = () => store.get('marks', { hw:true, hp:true, key:true });
+function syncLegend(){
+  const m = markOn();
+  document.querySelectorAll('#legend input').forEach(i => i.checked = !!m[i.dataset.m]);
+  reader.classList.toggle('hide-hw', !m.hw); reader.classList.toggle('hide-hp', !m.hp); reader.classList.toggle('hide-key', !m.key);
+  reader.classList.toggle('marked', !!(m.hw || m.hp));
+}
+$('#legend').addEventListener('change', e => {
+  const m = markOn(); m[e.target.dataset.m] = e.target.checked; store.set('marks', m); syncLegend();
+});
+
+let markRun = 0;
+async function applyMarks(){
+  const run = ++markRun;
+  const { words, phrases, sents } = freqData;
+  // 选出要标的：高频词（出现 ≥2 次，不够就取前 8 个）、词组、重点句
+  let hw = words.filter(w => w.c >= 2).slice(0, 20);
+  if (hw.length < 5) hw = words.slice(0, 8);
+  const hp = phrases.slice(0, 20);
+  const nSent = reader.querySelectorAll('.s').length;
+  const keyN = Math.max(2, Math.min(6, Math.ceil(nSent / 6)));
+  const keys = new Set(sents.slice(0, keyN).map(x => x.t));
+
+  const rules = [
+    ...hp.map(p => ({ re: p.known ? phraseRegex(p.base) : new RegExp(`\\b${p.t.split(' ').join('\\s+')}\\b`, 'gi'), cls:'hp', zh: p.known ? p.base : p.t })),
+    ...hw.map(w => ({ re: new RegExp(`\\b${w.t.replace(/[^a-z'-]/gi,'')}(?:s|es|ed|d|ing)?\\b`, 'gi'), cls:'hw', zh: w.t }))
+  ];
+  const keySpans = [];
+  for (const span of reader.querySelectorAll('.s')){
+    const text = span.textContent;
+    const hits = [];
+    for (const r of rules){
+      r.re.lastIndex = 0;
+      for (const m of text.matchAll(r.re)){
+        const a = m.index, b = a + m[0].length;
+        if (hits.some(h => a < h.b && b > h.a)) continue;   // 词组优先，重叠的不再标
+        hits.push({ a, b, cls: r.cls, zh: r.zh });
+      }
+    }
+    hits.sort((x, y) => x.a - y.a);
+    let html = '', pos = 0;
+    for (const h of hits){
+      html += esc(text.slice(pos, h.a)) + `<mark class="${h.cls}" data-k="${esc(h.zh)}">${esc(text.slice(h.a, h.b))}</mark>`;
+      pos = h.b;
+    }
+    span.innerHTML = html + esc(text.slice(pos));
+    span.classList.toggle('key', keys.has(text.trim()));
+    span.removeAttribute('data-zh');
+    if (keys.has(text.trim())) keySpans.push(span);
+  }
+  $('#cntHw').textContent = hw.length; $('#cntHp').textContent = hp.length; $('#cntKey').textContent = keySpans.length;
+  syncLegend();
+
+  // 配中文
+  const fill = () => {
+    reader.querySelectorAll('mark[data-k]').forEach(m => { const z = zhCache[m.dataset.k]; if (z) m.dataset.zh = z; });
+    keySpans.forEach(s => { const z = zhCache[s.textContent.trim()]; if (z) s.dataset.zh = z; });
+  };
+  fill();
+  await translateMany([...hp.map(p => p.known ? p.base : p.t), ...hw.map(w => w.t), ...keySpans.map(s => s.textContent.trim())]);
+  if (run === markRun) fill();
+}
+
 function highlightInReader(item){
   if (!window.CSS?.highlights) return;
   CSS.highlights.delete('freq');
@@ -656,13 +777,9 @@ function highlightInReader(item){
            : null;
   const ranges = [];
   for (const span of reader.querySelectorAll('.s')){
-    const node = span.firstChild; if (!node) continue;
     if (!re){ if (span.textContent.trim() === item.t){ const r = new Range(); r.selectNodeContents(span); ranges.push(r); } continue; }
     const tre = freqTab === 'phrases' && !item.known ? new RegExp(`\\b${item.t.split(' ').join('\\s+')}\\b`, 'gi') : re;
-    tre.lastIndex = 0;
-    for (const m of node.textContent.matchAll(tre)){
-      const r = new Range(); r.setStart(node, m.index); r.setEnd(node, m.index + m[0].length); ranges.push(r);
-    }
+    for (const m of span.textContent.matchAll(tre)) ranges.push(rangeAt(span, m.index, m.index + m[0].length));
   }
   if (ranges.length){
     CSS.highlights.set('freq', new Highlight(...ranges));
