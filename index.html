@@ -531,7 +531,14 @@ async function geminiFetch(model, method, bodyObj, signal){
     r = await fetch(base + sep + 'key=' + encodeURIComponent(key), { method:'POST', headers:{ 'content-type':'application/json' }, body, signal });
   if (!r.ok){
     let msg = '', reason = '';
-    try{ const e = (await r.json())?.error; msg = e?.message || ''; reason = e?.details?.find(d => d.reason)?.reason || e?.status || ''; }catch{}
+    geminiFetch.retrySec = 0; geminiFetch.daily = false;
+    try{
+      const e = (await r.json())?.error; msg = e?.message || ''; reason = e?.details?.find(d => d.reason)?.reason || e?.status || '';
+      const ds = e?.details || [];
+      const rd = ds.find(d => d.retryDelay)?.retryDelay || (msg.match(/retry in ([\d.]+)s/i) || [])[1];
+      if (rd) geminiFetch.retrySec = Math.ceil(parseFloat(rd));
+      geminiFetch.daily = ds.some(d => (d.violations || []).some(v => /PerDay/i.test(v.quotaId || ''))) && !ds.some(d => (d.violations || []).some(v => /PerMinute/i.test(v.quotaId || '')));
+    }catch{}
     const detail = `\n（Google 返回 ${r.status}${reason ? ' ' + reason : ''}${msg ? '：' + msg : ''}）`;
     geminiFetch.lastStatus = r.status;
     if (r.status === 429) throw new Error('Gemini 免费额度用完了或请求太快，等一会儿再试（每分钟/每天都有次数限制）。' + detail);
@@ -1211,11 +1218,13 @@ function lcRender(){
     + (lc.genDone ? '' : '<p class="writing">✍️ 老师正在备课，讲稿还在继续写…</p>');
   if (atBottom && !lc.playing) box.scrollTop = box.scrollHeight;
 }
-function lcMarkCurrent(){
-  $('#lcText').querySelectorAll('.cur').forEach(e => e.classList.remove('cur'));
-  $('#lcText').querySelectorAll('[data-i]').forEach(e => e.classList.toggle('done', +e.dataset.i < lc.i));
-  const el = $('#lcText').querySelector(`[data-i="${lc.i}"]`);
-  if (el){ el.classList.add('cur'); el.classList.remove('done'); el.scrollIntoView({ block:'center', behavior:'smooth' }); }
+function lcMarkCurrent(from = lc.i, to = from + 1){
+  $('#lcText').querySelectorAll('[data-i]').forEach(e => {
+    const k = +e.dataset.i;
+    e.classList.toggle('cur', k >= from && k < to);
+    e.classList.toggle('done', k < from);
+  });
+  $('#lcText').querySelector(`[data-i="${from}"]`)?.scrollIntoView({ block:'start', behavior:'smooth' });
 }
 function lcStatus(t){ $('#lcStatus').textContent = t; }
 
@@ -1280,15 +1289,25 @@ async function geminiTTS(text, head){
   }
   throw lastErr;
 }
-function lcGetAudio(k){
-  // 取第 k 段的 Gemini 声音（带缓存，可预加载）
-  if (!lc.cache.has(k)){
-    const p = geminiTTS(lc.segs[k].text, lc.segs[k].head);
-    p.catch(() => lc.cache.delete(k));
-    lc.cache.set(k, p);
-  }
-  return lc.cache.get(k);
+// 免费版 Gemini 语音每分钟只能请求几次：把相邻几段合成一次请求（约 700 字），请求次数降到三分之一左右
+const LC_GROUP_CHARS = 700;
+function lcGroupEnd(k){
+  let n = 0, j = k;
+  while (j < lc.segs.length && (j === k || n + lc.segs[j].text.length <= LC_GROUP_CHARS)){ n += lc.segs[j].text.length; j++; }
+  return j;
 }
+function lcGetAudio(k, end){
+  // 取第 k..end-1 段合起来的 Gemini 声音（带缓存，可预加载）
+  const id = k + '-' + end;
+  if (!lc.cache.has(id)){
+    const text = lc.segs.slice(k, end).map(g => g.text).join('\n\n');
+    const p = geminiTTS(text, end - k === 1 && lc.segs[k].head);
+    p.catch(() => lc.cache.delete(id));
+    lc.cache.set(id, p);
+  }
+  return lc.cache.get(id);
+}
+function lcGeminiReady(){ return lc.engine === 'gemini' && Date.now() >= (lc.retryAt || 0); }
 
 /* ---- 语音：Google 翻译（中文、英文分开读） ---- */
 function splitLang(text){
@@ -1316,22 +1335,35 @@ function lcPlayUrl(url, token){
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function lcSpeakSeg(k, token){
-  const g = lc.segs[k];
-  if (lc.engine === 'gemini'){
+  // 讲第 k 段起的内容，返回这次讲了几段
+  if (lcGeminiReady()){
+    const end = lc.genDone || lcGroupEnd(k) < lc.segs.length ? lcGroupEnd(k) : k + 1;
     try{
-      const url = await lcGetAudio(k);
-      if (token !== lc.token) return;
-      if (k + 1 < lc.segs.length) lcGetAudio(k + 1).catch(() => {});    // 预加载下一段
+      const url = await lcGetAudio(k, end);
+      if (token !== lc.token) return 0;
+      if (end < lc.segs.length && lcGeminiReady()) lcGetAudio(end, lcGroupEnd(end)).catch(() => {});    // 预加载下一组
+      lcMarkCurrent(k, end);
       await lcPlayUrl(url, token);
-      return;
+      return end - k;
     }catch(e){
-      if (token !== lc.token) return;
-      // Gemini 语音失败（额度用完等）→ 改用 Google 翻译声音继续讲
-      lc.engine = 'google'; $('#lcEngine').value = 'google';
-      lc.notice = 'Gemini 语音用不了，已改用 Google 翻译声音继续讲。' + (e.message ? '（' + e.message.split('\n')[0] + '）' : '');
-      toast('⚠️ ' + lc.notice, 7000);
+      if (token !== lc.token) return 0;
+      lc.cache.clear();
+      if (geminiFetch.lastStatus === 429 && !geminiFetch.daily){
+        // 每分钟次数到了：这段先用 Google 声音，等够时间自动换回 Gemini
+        const wait = Math.max(geminiFetch.retrySec || 0, 20);
+        lc.retryAt = Date.now() + wait * 1000;
+        toast(`⏳ Gemini 语音每分钟次数到了，先用 Google 声音讲，约 ${wait} 秒后自动换回 Gemini。`, 6000);
+      } else {
+        // 今天额度用完或其他错误 → 改用 Google 声音讲完
+        lc.engine = 'google'; $('#lcEngine').value = 'google'; $('#lcVoiceWrap').hidden = true;
+        lc.notice = (geminiFetch.lastStatus === 429 ? 'Gemini 语音今天的免费额度用完了，' : 'Gemini 语音用不了，') + '已改用 Google 翻译声音继续讲。'
+          + (geminiFetch.lastStatus === 429 ? '' : (e.message ? '（' + e.message.split('\n')[0] + '）' : ''));
+        toast('⚠️ ' + lc.notice, 8000);
+      }
     }
   }
+  const g = lc.segs[k];
+  lcMarkCurrent(k, k + 1);
   for (const part of splitLang(g.text)){
     for (const chunk of chunkText(part.t, 180)){
       if (token !== lc.token) return;
@@ -1340,6 +1372,7 @@ async function lcSpeakSeg(k, token){
     }
     if (part.lang === 'en-US') await sleep(150);
   }
+  return 1;
 }
 
 async function lcPump(){
@@ -1351,15 +1384,14 @@ async function lcPump(){
       if (lc.genDone){ lc.playing = false; lcUpdatePlay(); lcStatus('🎉 本课讲完了'); return; }
       lc.waiting = true; lcStatus('等老师写下一段讲稿…'); return;
     }
-    lcMarkCurrent();
-    lcStatus(`正在讲第 ${lc.i + 1} / ${lc.segs.length}${lc.genDone ? '' : '+'} 段` + (lc.engine === 'google' ? ' · Google 声音' : ''));
-    await lcSpeakSeg(lc.i, token);
+    lcStatus(`正在讲第 ${lc.i + 1} / ${lc.segs.length}${lc.genDone ? '' : '+'} 段` + (lcGeminiReady() ? '' : ' · Google 声音'));
+    const n = await lcSpeakSeg(lc.i, token);
     if (token !== lc.token || !lc.playing) return;
     // 节奏：段落之间停一下，大标题前后停久一点
-    const next = lc.segs[lc.i + 1];
-    await sleep(lc.segs[lc.i].head ? 700 : next?.head ? 1300 : 550);
+    const last = lc.i + n - 1, next = lc.segs[last + 1];
+    await sleep(lc.segs[last].head ? 700 : next?.head ? 1300 : 550);
     if (token !== lc.token || !lc.playing) return;
-    lc.i++;
+    lc.i += n;
   }
 }
 function lcUpdatePlay(){ $('#lcPlay').textContent = lc.playing ? '⏸ 暂停' : (lc.i > 0 ? '▶ 继续' : '▶ 开始讲解'); }
@@ -1389,7 +1421,7 @@ $('#lcPrev').onclick = () => lcGo(lc.i - 1);
 $('#lcNext').onclick = () => lcGo(lc.i + 1);
 $('#lcText').addEventListener('click', e => { const el = e.target.closest('[data-i]'); if (el) lcGo(+el.dataset.i); });
 $('#lcRate').onchange = () => { store.set('lcRate', $('#lcRate').value); lc.audio.playbackRate = +$('#lcRate').value; };
-$('#lcEngine').onchange = () => { lc.engine = $('#lcEngine').value; store.set('lcEngine', lc.engine); $('#lcVoiceWrap').hidden = lc.engine !== 'gemini'; if (lc.playing) lcGo(lc.i); };
+$('#lcEngine').onchange = () => { lc.engine = $('#lcEngine').value; lc.retryAt = 0; store.set('lcEngine', lc.engine); $('#lcVoiceWrap').hidden = lc.engine !== 'gemini'; if (lc.playing) lcGo(lc.i); };
 $('#lcVoice').onchange = () => { store.set('lcVoice', $('#lcVoice').value); lc.cache.clear(); if (lc.playing) lcGo(lc.i); };
 $('#lcRegen').onclick = () => { lcStop(); lc.playing = false; lcUpdatePlay(); lcGenerate(true); };
 
