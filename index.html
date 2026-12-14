@@ -149,6 +149,7 @@
     <label>Claude API Key</label>
     <input id="apiKey" type="password" placeholder="sk-ant-...">
   </div>
+  <div id="keyWarn" class="err" style="margin-top:10px"></div>
   <div class="small" style="margin-top:10px">Key 只保存在你这台电脑的浏览器里（localStorage）。不开 AI 也能用：Google 翻译 + 词典。</div>
   <div class="actions">
     <button id="setCancel">取消</button>
@@ -703,6 +704,13 @@ $('#settingsBtn').onclick = () => {
 };
 $('#setCancel').onclick = () => dlg.close();
 $('#setSave').onclick = () => {
+  const gk = $('#geminiKey').value.trim(), ck = $('#apiKey').value.trim();
+  const warn = $('#keyWarn');
+  if ([gk, ck].some(k => /^https?:|\/\//i.test(k) || /\s/.test(k))){
+    warn.textContent = '粘贴的内容不像 Key（看起来是网址或含有空格）。请回到 AI Studio，点 Key 那一行的复制图标，再粘贴到这里。';
+    return;
+  }
+  warn.textContent = '';
   store.set('accent', $('#accent').value);
   store.set('aiProvider', $('#aiProvider').value);
   store.set('geminiKey', $('#geminiKey').value.trim());
