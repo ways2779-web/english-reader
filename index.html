@@ -59,6 +59,14 @@
   #reader.hide-hw mark.hw::after, #reader.hide-hp mark.hp::after{display:none}
   #reader.hide-key .s.key{background:none}
   #reader.hide-key .s.key::after{display:none}
+  #ttsAlert{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:40;width:min(560px,94vw);
+    background:#fff4e5;border:1px solid #f5b971;color:#7a4100;border-radius:10px;padding:10px 12px;box-shadow:0 6px 24px rgba(0,0,0,.15);
+    display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.5}
+  #ttsAlert[hidden]{display:none}
+  #ttsAlert .msg{flex:1}
+  #ttsAlert .acts{display:flex;gap:6px;flex-shrink:0}
+  #ttsAlert button{padding:3px 10px;font-size:13px}
+  #ttsChip{border-color:#f5b971;background:#fff4e5;color:#7a4100}
   .legend{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13px}
   .legend label{display:flex;align-items:center;gap:4px;padding:3px 8px;border:1px solid var(--line);border-radius:99px;cursor:pointer;background:#fff;user-select:none}
   .legend input{margin:0}
@@ -129,6 +137,7 @@
   <button id="modeBtn" class="primary">开始阅读</button>
   <button id="readAllBtn" title="Google 发音朗读全文">🔊 朗读全文</button>
   <button id="stopBtn" title="停止朗读">⏹</button>
+  <button id="ttsChip" hidden title="Google 翻译发音暂时不可用，点击重试">⚠️ 备用声音</button>
   <div class="legend" id="legend" title="在原文中用高亮笔标出，并配上中文">
     <span>🖍</span>
     <label><input type="checkbox" data-m="hw"><span class="sw" style="background:#ffe066"></span>高频词 <span id="cntHw"></span></label>
@@ -162,6 +171,10 @@
   </aside>
 </main>
 
+<div id="ttsAlert" role="alert" hidden>
+  <div class="msg"></div>
+  <div class="acts"><button id="ttsRetry">重试 Google 发音</button><button id="ttsClose" title="关闭">✕</button></div>
+</div>
 <div id="bubble">
   <button data-act="explain">📘 讲解</button>
   <button data-act="speak">🔊 发音</button>
@@ -294,17 +307,59 @@ function speakFallback(text, slow){
     speechSynthesis.speak(u);
   });
 }
-let googleAudioBroken = false;   // Google 翻译的发音接口拒绝浏览器请求时，本次不再尝试
+let googleAudioBroken = false;   // Google 翻译的发音接口失败时，本次打开期间不再尝试（直到点「重试」）
+
+/* ---- Google 发音失败提醒 ---- */
+function ttsFailed(){
+  const first = !googleAudioBroken;
+  googleAudioBroken = true;
+  $('#ttsChip').hidden = false;
+  if (!first) return;
+  const v = pickVoice();
+  const why = navigator.onLine === false ? '你的网络好像断开了。'
+            : '可能是网络连不上 Google，或者 Google 改了发音接口的规则。';
+  $('#ttsAlert .msg').textContent = `⚠️ Google 翻译发音现在用不了：${why}已自动改用备用声音${v ? '「' + v.name + '」' : '（浏览器自带）'}，听起来会和 Google 不一样。`;
+  $('#ttsAlert').hidden = false;
+}
+function ttsRecovered(){
+  googleAudioBroken = false;
+  $('#ttsChip').hidden = true; $('#ttsAlert').hidden = true;
+}
+// 不出声地加载一小段 Google 发音，检查接口是否还能用
+function checkGoogleAudio(){
+  return new Promise(res => {
+    const a = new Audio(); let done = false;
+    const end = ok => { if (done) return; done = true; a.removeAttribute('src'); ok ? ttsRecovered() : ttsFailed(); res(ok); };
+    a.preload = 'auto'; a.muted = true;
+    a.oncanplay = a.onloadedmetadata = () => end(true);
+    a.onerror = () => end(false);
+    setTimeout(() => end(false), 8000);
+    a.src = googleTTSUrl('ok', false);
+  });
+}
+$('#ttsClose').onclick = () => { $('#ttsAlert').hidden = true; };
+$('#ttsChip').onclick = () => { $('#ttsAlert').hidden = false; };
+$('#ttsRetry').onclick = async () => {
+  $('#ttsAlert .msg').textContent = '正在重新检查 Google 发音…';
+  googleAudioBroken = false;
+  const ok = await checkGoogleAudio();
+  if (ok){ $('#ttsAlert .msg').textContent = '✅ Google 翻译发音恢复了。'; $('#ttsAlert').hidden = false; setTimeout(() => $('#ttsAlert').hidden = true, 2500); }
+};
+setTimeout(checkGoogleAudio, 1500);   // 打开网页时自检一次
+addEventListener('online', () => { if (googleAudioBroken) checkGoogleAudio(); });
+
 function playOne(text, slow, token){
   return new Promise(res => {
     if (token !== speakToken) return res();
     if (googleAudioBroken) return speakFallback(text, slow).then(res);
+    let settled = false;
+    const fallback = () => { if (settled) return; settled = true; speakFallback(text, slow).then(res); };
     audio = new Audio();
     audio.src = googleTTSUrl(text, false);
     if (slow){ audio.preservesPitch = true; audio.playbackRate = 0.7; }   // 慢速：0.7 倍速播放，音调不变
-    audio.onended = res;
-    audio.onerror = () => { googleAudioBroken = true; speakFallback(text, slow).then(res); };
-    audio.play().catch(() => speakFallback(text, slow).then(res));
+    audio.onended = () => { settled = true; res(); };
+    audio.onerror = () => { ttsFailed(); fallback(); };            // 加载失败 = Google 发音不可用
+    audio.play().catch(e => { if (e?.name !== 'AbortError') fallback(); });
   });
 }
 async function speak(text, slow = false, el = null){
