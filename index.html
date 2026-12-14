@@ -48,7 +48,7 @@
   .ai p{margin:4px 0}
   .ai ul{margin:4px 0;padding-left:20px}
   .loading{color:var(--muted);font-size:13px}
-  .err{color:#b42318;font-size:13px}
+  .err{color:#b42318;font-size:13px;white-space:pre-line}
   aside{overflow:auto}
   #panel{flex-shrink:0;max-height:55vh}
   #freq{padding:12px 14px}
@@ -302,18 +302,24 @@ function aiPrompt(text, context){
 }
 
 async function askGemini(prompt, onText){
-  const key = store.get('geminiKey',''), model = store.get('geminiModel','') || DEFAULT_GEMINI;
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
-    method:'POST',
-    headers:{ 'content-type':'application/json', 'x-goog-api-key': key },
-    body: JSON.stringify({ contents:[{ role:'user', parts:[{ text: prompt }] }], generationConfig:{ maxOutputTokens: 4096 } })
-  });
+  // 去掉复制时可能带上的空格、换行、引号
+  const key = store.get('geminiKey','').replace(/[\s"'“”‘’]/g, ''), model = store.get('geminiModel','') || DEFAULT_GEMINI;
+  const base = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+  const body = JSON.stringify({ contents:[{ role:'user', parts:[{ text: prompt }] }], generationConfig:{ maxOutputTokens: 4096 } });
+  // 先用请求头传 Key；被拒时改用网址参数再试一次（有些新格式 Key 只认其中一种）
+  let r = await fetch(base, { method:'POST', headers:{ 'content-type':'application/json', 'x-goog-api-key': key }, body });
+  if (r.status === 400 || r.status === 401 || r.status === 403)
+    r = await fetch(base + '&key=' + encodeURIComponent(key), { method:'POST', headers:{ 'content-type':'application/json' }, body });
   if (!r.ok){
-    let msg = ''; try{ msg = (await r.json())?.error?.message || '' }catch{}
-    if (r.status === 429) throw new Error('Gemini 免费额度用完了或请求太快，等一会儿再试（每分钟/每天都有次数限制）。');
-    if (r.status === 400 && /api key/i.test(msg)) throw new Error('Gemini API Key 无效，请在「⚙️ 设置」里检查。');
-    if (r.status === 404) throw new Error(`找不到模型「${model}」，请在「⚙️ 设置」里换一个模型名。`);
-    throw new Error('Gemini 请求失败（' + r.status + '）' + (msg ? '：' + msg : ''));
+    let msg = '', reason = '';
+    try{ const e = (await r.json())?.error; msg = e?.message || ''; reason = e?.details?.find(d => d.reason)?.reason || e?.status || ''; }catch{}
+    const detail = `\n（Google 返回 ${r.status}${reason ? ' ' + reason : ''}${msg ? '：' + msg : ''}）`;
+    if (r.status === 429) throw new Error('Gemini 免费额度用完了或请求太快，等一会儿再试（每分钟/每天都有次数限制）。' + detail);
+    if (r.status === 404) throw new Error(`找不到模型「${model}」，请在「⚙️ 设置」里换一个模型名。` + detail);
+    if (r.status === 400 || r.status === 401 || r.status === 403)
+      throw new Error(`Gemini 拒绝了这个 Key（Key 共 ${key.length} 个字符，开头是 ${key.slice(0,3)}…）。` +
+        (key.startsWith('AQ.') ? '新格式的 AQ. 开头的 Key 目前常被拒绝，建议改用 AIza 开头的旧 Key。' : '请检查 Key 是否复制完整。') + detail);
+    throw new Error('Gemini 请求失败' + detail);
   }
   // 读取 SSE 流，边收边显示
   const reader = r.body.getReader(), dec = new TextDecoder();
