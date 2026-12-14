@@ -3,6 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Google 翻译的发音接口看到来源网址（Referer）会拒绝，所以整页不发送来源网址 -->
+<meta name="referrer" content="no-referrer">
 <title>英文阅读助手</title>
 <style>
   :root{
@@ -174,9 +176,9 @@
     <option value="en-US">美式 (en-US)</option>
     <option value="en-GB">英式 (en-GB)</option>
   </select>
-  <label>发音声音</label>
+  <label>备用声音（Google 翻译发音加载失败时才用）</label>
   <select id="voiceSel"></select>
-  <div class="small" style="margin-top:6px">推荐「Google US English」或「Google UK English」，是 Google 的声音（Chrome 浏览器才有）。<button type="button" id="voiceTest" class="icon" style="margin-left:6px">试听</button></div>
+  <div class="small" style="margin-top:6px">发音默认用 Google 翻译的声音。网络连不上 Google 时才改用这里的声音，推荐「Google US English」（Chrome 才有）。<button type="button" id="voiceTest" class="icon" style="margin-left:6px">试听</button></div>
   <label>AI 讲解（语法拆解、用法、例句）</label>
   <select id="aiProvider">
     <option value="gemini">Google Gemini（免费额度）</option>
@@ -298,8 +300,8 @@ function playOne(text, slow, token){
     if (token !== speakToken) return res();
     if (googleAudioBroken) return speakFallback(text, slow).then(res);
     audio = new Audio();
-    audio.referrerPolicy = 'no-referrer';
-    audio.src = googleTTSUrl(text, slow);
+    audio.src = googleTTSUrl(text, false);
+    if (slow){ audio.preservesPitch = true; audio.playbackRate = 0.7; }   // 慢速：0.7 倍速播放，音调不变
     audio.onended = res;
     audio.onerror = () => { googleAudioBroken = true; speakFallback(text, slow).then(res); };
     audio.play().catch(() => speakFallback(text, slow).then(res));
