@@ -156,6 +156,9 @@
     <option value="en-US">美式 (en-US)</option>
     <option value="en-GB">英式 (en-GB)</option>
   </select>
+  <label>发音声音</label>
+  <select id="voiceSel"></select>
+  <div class="small" style="margin-top:6px">推荐「Google US English」或「Google UK English」，是 Google 的声音（Chrome 浏览器才有）。<button type="button" id="voiceTest" class="icon" style="margin-left:6px">试听</button></div>
   <label>AI 讲解（语法拆解、用法、例句）</label>
   <select id="aiProvider">
     <option value="gemini">Google Gemini（免费额度）</option>
@@ -243,24 +246,44 @@ function stopSpeak(){
   audio.pause(); speechSynthesis.cancel();
   document.querySelectorAll('.s.reading').forEach(e=>e.classList.remove('reading'));
 }
+// 浏览器自带的声音：Mac 上有很多搞怪声音（Albert、Bubbles…），要排除
+const NOVELTY = /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox|Junior|Ralph|Fred|Kathy|Grandma|Grandpa|Rocko|Eddy|Flo|Reed|Sandy|Shelley)\b/i;
+const PREFER = {
+  'en-US': [/^Google US English/i, /Microsoft (Aria|Jenny|Guy).*Online/i, /^Samantha/i, /^(Ava|Zoe|Allison|Nicky|Evan|Tom)\b/i, /Microsoft (Zira|David)/i],
+  'en-GB': [/^Google UK English Female/i, /^Google UK English/i, /Microsoft (Libby|Sonia|Ryan).*Online/i, /^Daniel/i, /^(Serena|Kate|Oliver|Arthur|Martha)\b/i, /Microsoft (Hazel|George)/i]
+};
+function englishVoices(){
+  return speechSynthesis.getVoices().filter(v => /^en[-_]/i.test(v.lang) && !NOVELTY.test(v.name));
+}
+function pickVoice(){
+  const all = speechSynthesis.getVoices();
+  const chosen = store.get('voiceName', '');
+  if (chosen){ const v = all.find(v => v.name === chosen); if (v) return v; }
+  const good = englishVoices(), lang = accent();
+  for (const re of PREFER[lang] || []){ const v = good.find(v => re.test(v.name)); if (v) return v; }
+  return good.find(v => v.lang.replace('_','-') === lang) || good[0] || null;
+}
+speechSynthesis.onvoiceschanged = () => fillVoiceSelect?.();
 function speakFallback(text, slow){
   return new Promise(res => {
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = accent(); u.rate = slow ? 0.6 : 1;
-    const v = speechSynthesis.getVoices().find(v => v.lang === accent());
+    const v = pickVoice();
+    u.lang = v?.lang || accent(); u.rate = slow ? 0.65 : 0.95;
     if (v) u.voice = v;
     u.onend = u.onerror = res;
     speechSynthesis.speak(u);
   });
 }
+let googleAudioBroken = false;   // Google 翻译的发音接口拒绝浏览器请求时，本次不再尝试
 function playOne(text, slow, token){
   return new Promise(res => {
     if (token !== speakToken) return res();
+    if (googleAudioBroken) return speakFallback(text, slow).then(res);
     audio = new Audio();
     audio.referrerPolicy = 'no-referrer';
     audio.src = googleTTSUrl(text, slow);
     audio.onended = res;
-    audio.onerror = () => speakFallback(text, slow).then(res);
+    audio.onerror = () => { googleAudioBroken = true; speakFallback(text, slow).then(res); };
     audio.play().catch(() => speakFallback(text, slow).then(res));
   });
 }
@@ -806,6 +829,20 @@ $('#freqList').addEventListener('click', e => {
 
 /* ---------------- 设置 ---------------- */
 const dlg = $('#settings');
+function fillVoiceSelect(){
+  const sel = $('#voiceSel'); if (!sel) return;
+  const cur = store.get('voiceName', '');
+  const vs = englishVoices().sort((a,b) => (/^Google/.test(b.name) - /^Google/.test(a.name)) || a.lang.localeCompare(b.lang));
+  sel.innerHTML = '<option value="">自动选择（推荐）</option>' +
+    vs.map(v => `<option value="${esc(v.name)}">${esc(v.name)} · ${esc(v.lang)}</option>`).join('');
+  sel.value = vs.some(v => v.name === cur) ? cur : '';
+}
+$('#voiceTest').onclick = () => {
+  const keep = store.get('voiceName',''), keepAcc = accent();
+  store.set('voiceName', $('#voiceSel').value); store.set('accent', $('#accent').value);
+  speechSynthesis.cancel(); speakFallback('Learning a new language takes time, but it pays off in the long run.');
+  store.set('voiceName', keep); store.set('accent', keepAcc);
+};
 function syncGroups(){
   const p = $('#aiProvider').value;
   $('#grpGemini').hidden = p !== 'gemini'; $('#grpClaude').hidden = p !== 'claude';
@@ -813,6 +850,7 @@ function syncGroups(){
 $('#aiProvider').onchange = syncGroups;
 $('#settingsBtn').onclick = () => {
   $('#accent').value = accent();
+  fillVoiceSelect();
   $('#aiProvider').value = aiProvider();
   $('#geminiKey').value = store.get('geminiKey','');
   $('#geminiModel').value = store.get('geminiModel','');
@@ -829,6 +867,7 @@ $('#setSave').onclick = () => {
   }
   warn.textContent = '';
   store.set('accent', $('#accent').value);
+  store.set('voiceName', $('#voiceSel').value);
   store.set('aiProvider', $('#aiProvider').value);
   store.set('geminiKey', $('#geminiKey').value.trim());
   store.set('geminiModel', $('#geminiModel').value.trim());
