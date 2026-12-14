@@ -60,6 +60,21 @@
   #reader.hide-key .s.key{background:none}
   #reader.hide-key .s.key::after{display:none}
   dialog input[type=url]{font-size:16px}
+  #lecture{position:fixed;right:16px;bottom:16px;z-index:35;width:min(560px,calc(100vw - 32px));height:min(78vh,760px);
+    background:var(--paper);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.22);display:flex;flex-direction:column}
+  #lecture[hidden]{display:none}
+  .lc-top{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
+  .lc-top .sp{flex:1}
+  .lc-ctrl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:10px 14px;border-bottom:1px solid var(--line);font-size:13px}
+  .lc-ctrl select{font:inherit;padding:3px 4px;border:1px solid var(--line);border-radius:6px;background:#fff}
+  .lc-text{flex:1;overflow:auto;padding:12px 18px 40px;font-size:15.5px;line-height:1.8}
+  .lc-text h4{margin:18px 0 6px;color:var(--accent);font-size:15px}
+  .lc-text p{margin:0 0 10px;padding:4px 8px;border-radius:8px;cursor:pointer;transition:background .2s}
+  .lc-text p:hover{background:var(--accent-soft)}
+  .lc-text .cur{background:var(--hl)!important}
+  .lc-text .done{color:var(--muted)}
+  .lc-text .writing{color:var(--muted);font-style:italic}
+  @media (max-width:700px){#lecture{inset:0;width:auto;height:auto;border-radius:0}}
   #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:45;background:#1f2328;color:#fff;padding:9px 16px;border-radius:10px;
     font-size:14px;box-shadow:0 6px 24px rgba(0,0,0,.2);max-width:92vw}
   #toast[hidden]{display:none}
@@ -140,6 +155,7 @@
   <h1>📖 英文阅读助手</h1>
   <button id="modeBtn" class="primary">开始阅读</button>
   <button id="importBtn" title="粘贴英文文章的网址，自动导入正文">🔗 导入链接</button>
+  <button id="lectureBtn" title="Gemini 像英语老师一样，用语音讲解整篇文章">🎓 AI 全文讲解</button>
   <button id="readAllBtn" title="Google 发音朗读全文">🔊 朗读全文</button>
   <button id="stopBtn" title="停止朗读">⏹</button>
   <button id="ttsChip" hidden title="Google 翻译发音暂时不可用，点击重试">⚠️ 备用声音</button>
@@ -189,6 +205,31 @@
   </div>
 </dialog>
 <div id="toast" hidden></div>
+<section id="lecture" hidden aria-label="AI 全文讲解">
+  <div class="lc-top">
+    <b>🎓 AI 外刊精讲</b>
+    <span id="lcStatus" class="small"></span>
+    <span class="sp"></span>
+    <button id="lcClose" title="关闭（会停止播放）">✕</button>
+  </div>
+  <div class="lc-ctrl">
+    <button id="lcPrev" title="上一段">⏮</button>
+    <button id="lcPlay" class="primary">▶ 开始讲解</button>
+    <button id="lcNext" title="下一段">⏭</button>
+    <label>语速 <select id="lcRate">
+      <option value="0.8">0.8×</option><option value="0.9">0.9×</option><option value="1" selected>1.0×</option>
+      <option value="1.1">1.1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option></select></label>
+    <label>声音 <select id="lcEngine">
+      <option value="gemini">Gemini 老师（自然）</option>
+      <option value="google">Google 翻译（备用）</option></select></label>
+    <label id="lcVoiceWrap">音色 <select id="lcVoice">
+      <option value="Kore">Kore · 清晰女声</option><option value="Aoede">Aoede · 温和女声</option>
+      <option value="Leda">Leda · 年轻女声</option><option value="Charon">Charon · 沉稳男声</option>
+      <option value="Puck">Puck · 活泼男声</option><option value="Orus">Orus · 稳重男声</option></select></label>
+    <button id="lcRegen" title="重新生成讲课稿">↻ 重新生成</button>
+  </div>
+  <div id="lcText" class="lc-text"></div>
+</section>
 <div id="ttsAlert" role="alert" hidden>
   <div class="msg"></div>
   <div class="acts"><button id="ttsRetry">重试 Google 发音</button><button id="ttsClose" title="关闭">✕</button></div>
@@ -475,19 +516,22 @@ function aiPrompt(text, context){
 不要寒暄，直接讲。`;
 }
 
-async function askGemini(prompt, onText){
+// 调用 Gemini：model + 方法（如 'generateContent'），出错时抛出中文说明（err.status 里有状态码）
+async function geminiFetch(model, method, bodyObj, signal){
   // 去掉复制时可能带上的空格、换行、引号
-  const key = store.get('geminiKey','').replace(/[\s"'“”‘’]/g, ''), model = store.get('geminiModel','') || DEFAULT_GEMINI;
-  const base = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
-  const body = JSON.stringify({ contents:[{ role:'user', parts:[{ text: prompt }] }], generationConfig:{ maxOutputTokens: 4096 } });
+  const key = store.get('geminiKey','').replace(/[\s"'“”‘’]/g, '');
+  const base = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:${method}`;
+  const sep = base.includes('?') ? '&' : '?';
+  const body = JSON.stringify(bodyObj);
   // 先用请求头传 Key；被拒时改用网址参数再试一次（有些新格式 Key 只认其中一种）
-  let r = await fetch(base, { method:'POST', headers:{ 'content-type':'application/json', 'x-goog-api-key': key }, body });
+  let r = await fetch(base, { method:'POST', headers:{ 'content-type':'application/json', 'x-goog-api-key': key }, body, signal });
   if (r.status === 400 || r.status === 401 || r.status === 403)
-    r = await fetch(base + '&key=' + encodeURIComponent(key), { method:'POST', headers:{ 'content-type':'application/json' }, body });
+    r = await fetch(base + sep + 'key=' + encodeURIComponent(key), { method:'POST', headers:{ 'content-type':'application/json' }, body, signal });
   if (!r.ok){
     let msg = '', reason = '';
     try{ const e = (await r.json())?.error; msg = e?.message || ''; reason = e?.details?.find(d => d.reason)?.reason || e?.status || ''; }catch{}
     const detail = `\n（Google 返回 ${r.status}${reason ? ' ' + reason : ''}${msg ? '：' + msg : ''}）`;
+    geminiFetch.lastStatus = r.status;
     if (r.status === 429) throw new Error('Gemini 免费额度用完了或请求太快，等一会儿再试（每分钟/每天都有次数限制）。' + detail);
     if (r.status === 404) throw new Error(`找不到模型「${model}」，请在「⚙️ 设置」里换一个模型名。` + detail);
     if (r.status === 400 || r.status === 401 || r.status === 403)
@@ -495,6 +539,12 @@ async function askGemini(prompt, onText){
         (key.startsWith('AQ.') ? '新格式的 AQ. 开头的 Key 目前常被拒绝，建议改用 AIza 开头的旧 Key。' : '请检查 Key 是否复制完整。') + detail);
     throw new Error('Gemini 请求失败' + detail);
   }
+  return r;
+}
+async function askGemini(prompt, onText, maxTokens = 4096, signal){
+  const model = store.get('geminiModel','') || DEFAULT_GEMINI;
+  const r = await geminiFetch(model, 'streamGenerateContent?alt=sse',
+    { contents:[{ role:'user', parts:[{ text: prompt }] }], generationConfig:{ maxOutputTokens: maxTokens } }, signal);
   // 读取 SSE 流，边收边显示
   const reader = r.body.getReader(), dec = new TextDecoder();
   let buf = '', out = '';
@@ -1097,6 +1147,244 @@ document.addEventListener('paste', e => {
   if (!$('#importDlg').open) $('#importDlg').showModal();
   importUrl(t);
 });
+
+/* ---------------- AI 全文讲解（讲课稿 + 语音） ---------------- */
+const TTS_MODELS = ['gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'];
+const LC_MAX_WORDS = 1800;
+const lc = {
+  segs: [],          // [{text, head}]
+  i: 0, playing: false, genDone: false, genCtrl: null, token: 0,
+  audio: new Audio(), cache: new Map(), engine: store.get('lcEngine', 'gemini'), notice: ''
+};
+const hashStr = t => { let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+
+function lecturePrompt(article){
+  return `你是一位经验丰富、讲课生动的中国英语老师，正在给中国学生精讲一篇英文外刊文章。请写一份用来朗读的讲课稿，它会被直接转成语音播放。
+
+要求：
+1. 全程用中文讲解，像真实课堂一样口语化、有温度、有节奏感。可以有设问、过渡和小停顿，比如“我们先来看第一段”“大家注意这个词”“这句话有点长，我们拆开来看”。
+2. 因为要朗读，不要用列表符号、表格、星号、括号注释、音标、拼音、表情符号等书面符号。
+3. 结构如下，每个部分用单独一行的“## 标题”开头：
+## 开场：介绍文章的主题和背景，为什么值得读，读的时候要关注什么。
+## 逐段精讲：严格按原文顺序，不要跳过任何一段。每一段先说“我们来看第几段”，然后读出关键英文原句（保持英文原样），再自然地翻译成中文；接着讲解其中的重点单词和词组：说出英文，讲中文意思、用法和搭配，必要时举一个简短例句；遇到长难句要拆解句子结构，讲清主干和从句、语法要点；适当点出作者的写作手法、逻辑和语气。段落较多时，可以用多个“## 第X段”小标题分开。
+## 总结：回顾文章主旨和结构；复习本课最重要的 8 到 12 个词汇和表达（读出英文、说中文）；推荐一两个值得模仿的好句子，并说明好在哪里。
+4. 内容要详细、讲透，像一堂完整的精读课。每个自然段写 2 到 5 句话，段与段之间空一行，方便朗读时停顿。
+5. 英文单词和句子直接写英文。
+
+文章如下：
+"""
+${article}
+"""`;
+}
+
+function lcParse(text, final){
+  // 把讲课稿切成段：空行分段；“## 标题”单独成段；最后一段在写完前不算
+  const blocks = text.replace(/\r/g, '').split(/\n\s*\n/);
+  if (!final) blocks.pop();
+  const out = [];
+  for (const b of blocks){
+    for (const line of b.split('\n')){
+      const t = line.trim(); if (!t) continue;
+      const head = /^#{1,6}\s/.test(t);
+      const clean = t.replace(/^#{1,6}\s+/, '').replace(/\*\*|__|`/g, '').replace(/^\s*([-*•]|\d+[.、])\s+/, '').trim();
+      if (!clean) continue;
+      if (!head && out.length && !out[out.length - 1].head && !/[。！？.!?”"…：:]$/.test(out[out.length - 1].text)) out[out.length - 1].text += clean;  // 同一段被换行拆开
+      else out.push({ text: clean, head });
+    }
+  }
+  return out;
+}
+
+function lcRender(){
+  const box = $('#lcText');
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  box.innerHTML = lc.segs.map((g, k) => g.head
+      ? `<h4 data-i="${k}" class="${k === lc.i && lc.playing ? 'cur' : ''}">${esc(g.text)}</h4>`
+      : `<p data-i="${k}" class="${k === lc.i ? 'cur' : k < lc.i ? 'done' : ''}">${esc(g.text)}</p>`).join('')
+    + (lc.genDone ? '' : '<p class="writing">✍️ 老师正在备课，讲稿还在继续写…</p>');
+  if (atBottom && !lc.playing) box.scrollTop = box.scrollHeight;
+}
+function lcMarkCurrent(){
+  $('#lcText').querySelectorAll('.cur').forEach(e => e.classList.remove('cur'));
+  $('#lcText').querySelectorAll('[data-i]').forEach(e => e.classList.toggle('done', +e.dataset.i < lc.i));
+  const el = $('#lcText').querySelector(`[data-i="${lc.i}"]`);
+  if (el){ el.classList.add('cur'); el.classList.remove('done'); el.scrollIntoView({ block:'center', behavior:'smooth' }); }
+}
+function lcStatus(t){ $('#lcStatus').textContent = t; }
+
+async function lcGenerate(force){
+  const article = editor.value.trim();
+  const words = article.split(/\s+/);
+  const used = words.length > LC_MAX_WORDS ? words.slice(0, LC_MAX_WORDS).join(' ') : article;
+  const key = 'lecture_' + hashStr(used);
+  lc.genCtrl?.abort(); lc.genCtrl = new AbortController();
+  lc.segs = []; lc.i = 0; lc.genDone = false; lc.cache.clear();
+  const saved = !force && store.get(key, null);
+  if (saved){ lc.segs = lcParse(saved, true); lc.genDone = true; lcRender(); lcStatus(`讲稿已备好（${lc.segs.length} 段）`); return; }
+  if (!store.get('geminiKey','')){ lc.genDone = true; lcRender(); lcStatus(''); $('#lcText').innerHTML = '<p class="err">请先在「⚙️ 设置」里填写 Gemini API Key。</p>'; return; }
+  lcStatus(words.length > LC_MAX_WORDS ? `文章较长，先讲前 ${LC_MAX_WORDS} 词。老师正在备课…` : '老师正在备课…');
+  lcRender();
+  try{
+    const full = await askGemini(lecturePrompt(used), t => {
+      lc.segs = lcParse(t, false); lcRender();
+      lcStatus(`正在写讲稿…已写 ${lc.segs.length} 段`);
+      if (lc.waiting) lcPump();
+    }, 16000, lc.genCtrl.signal);
+    lc.segs = lcParse(full, true); lc.genDone = true;
+    store.set(key, full);
+    lcRender(); lcStatus(`讲稿写好了（${lc.segs.length} 段）`);
+    if (lc.waiting) lcPump();
+  }catch(e){
+    if (e.name === 'AbortError') return;
+    lc.genDone = true; lcRender();
+    $('#lcText').insertAdjacentHTML('beforeend', `<p class="err">${esc(e.message)}</p>`);
+    lcStatus('备课失败');
+  }
+}
+
+/* ---- 语音：Gemini TTS（返回 PCM，转成 WAV 播放） ---- */
+function pcmToWav(b64, rate = 24000){
+  const bin = atob(b64), n = bin.length, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
+  const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n, true);
+  const u8 = new Uint8Array(buf, 44); for (let i = 0; i < n; i++) u8[i] = bin.charCodeAt(i);
+  return URL.createObjectURL(new Blob([buf], { type:'audio/wav' }));
+}
+async function geminiTTS(text, head){
+  const style = head
+    ? '用英语老师上课时宣布下一部分的语气，清楚、稍慢地读出这个小标题：'
+    : '你是一位亲切、专业的中国英语老师，正在课堂上给学生讲解英文外刊。用自然的讲课语气朗读下面这段话：语速适中、吐字清晰、有抑扬顿挫，句与句之间有自然停顿；中文用标准普通话，英文单词和句子用标准美式发音，读英文原句时稍微放慢：';
+  const body = { contents:[{ parts:[{ text: style + '\n' + text }] }],
+    generationConfig:{ responseModalities:['AUDIO'], speechConfig:{ voiceConfig:{ prebuiltVoiceConfig:{ voiceName: store.get('lcVoice','Kore') } } } } };
+  let models = [store.get('ttsModel', '') || TTS_MODELS[0], ...TTS_MODELS].filter((m, k, a) => a.indexOf(m) === k);
+  let lastErr;
+  for (const m of models){
+    try{
+      const r = await geminiFetch(m, 'generateContent', body);
+      const j = await r.json();
+      const part = j.candidates?.[0]?.content?.parts?.find(p => p.inlineData?.data);
+      if (!part) throw new Error('Gemini 没有返回声音');
+      store.set('ttsModel', m);
+      const rate = +((part.inlineData.mimeType || '').match(/rate=(\d+)/)?.[1] || 24000);
+      return pcmToWav(part.inlineData.data, rate);
+    }catch(e){ lastErr = e; if (geminiFetch.lastStatus !== 404) break; }   // 只有「模型不存在」才换下一个模型
+  }
+  throw lastErr;
+}
+function lcGetAudio(k){
+  // 取第 k 段的 Gemini 声音（带缓存，可预加载）
+  if (!lc.cache.has(k)){
+    const p = geminiTTS(lc.segs[k].text, lc.segs[k].head);
+    p.catch(() => lc.cache.delete(k));
+    lc.cache.set(k, p);
+  }
+  return lc.cache.get(k);
+}
+
+/* ---- 语音：Google 翻译（中文、英文分开读） ---- */
+function splitLang(text){
+  // 按语言切开：连续的英文（含空格、标点）用英文读，其余用中文读
+  const parts = []; const re = /[A-Za-z][A-Za-z0-9'’\-.,;:!?()"“” ]*[A-Za-z0-9.!?)"”]|[A-Za-z]/g;
+  let pos = 0, m;
+  while ((m = re.exec(text))){
+    if (m.index > pos){ const zh = text.slice(pos, m.index).trim(); if (zh) parts.push({ lang:'zh-CN', t: zh }); }
+    parts.push({ lang:'en-US', t: m[0] }); pos = m.index + m[0].length;
+  }
+  const rest = text.slice(pos).trim(); if (rest) parts.push({ lang:'zh-CN', t: rest });
+  return parts.filter(x => /[\p{L}\p{N}]/u.test(x.t));
+}
+function googleUrl(t, lang){ return 'https://translate.google.com/translate_tts?' + new URLSearchParams({ ie:'UTF-8', client:'tw-ob', tl: lang, q: t }); }
+
+function lcPlayUrl(url, token){
+  return new Promise((res, rej) => {
+    const a = lc.audio;
+    a.src = url; a.preservesPitch = true; a.playbackRate = +$('#lcRate').value;
+    a.onended = () => res(); a.onerror = () => rej(new Error('audio'));
+    a.play().catch(e => { if (e.name !== 'AbortError') rej(e); });
+    if (token !== lc.token) res();
+  });
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function lcSpeakSeg(k, token){
+  const g = lc.segs[k];
+  if (lc.engine === 'gemini'){
+    try{
+      const url = await lcGetAudio(k);
+      if (token !== lc.token) return;
+      if (k + 1 < lc.segs.length) lcGetAudio(k + 1).catch(() => {});    // 预加载下一段
+      await lcPlayUrl(url, token);
+      return;
+    }catch(e){
+      if (token !== lc.token) return;
+      // Gemini 语音失败（额度用完等）→ 改用 Google 翻译声音继续讲
+      lc.engine = 'google'; $('#lcEngine').value = 'google';
+      lc.notice = 'Gemini 语音用不了，已改用 Google 翻译声音继续讲。' + (e.message ? '（' + e.message.split('\n')[0] + '）' : '');
+      toast('⚠️ ' + lc.notice, 7000);
+    }
+  }
+  for (const part of splitLang(g.text)){
+    for (const chunk of chunkText(part.t, 180)){
+      if (token !== lc.token) return;
+      try{ await lcPlayUrl(googleUrl(chunk, part.lang), token); }
+      catch{ ttsFailed(); await new Promise(r => { const u = new SpeechSynthesisUtterance(chunk); u.lang = part.lang; u.rate = +$('#lcRate').value; u.onend = u.onerror = r; speechSynthesis.speak(u); }); }
+    }
+    if (part.lang === 'en-US') await sleep(150);
+  }
+}
+
+async function lcPump(){
+  // 按顺序讲下去；讲稿还没写到的地方就等着
+  const token = lc.token;
+  lc.waiting = false;
+  while (lc.playing && token === lc.token){
+    if (lc.i >= lc.segs.length){
+      if (lc.genDone){ lc.playing = false; lcUpdatePlay(); lcStatus('🎉 本课讲完了'); return; }
+      lc.waiting = true; lcStatus('等老师写下一段讲稿…'); return;
+    }
+    lcMarkCurrent();
+    lcStatus(`正在讲第 ${lc.i + 1} / ${lc.segs.length}${lc.genDone ? '' : '+'} 段` + (lc.engine === 'google' ? ' · Google 声音' : ''));
+    await lcSpeakSeg(lc.i, token);
+    if (token !== lc.token || !lc.playing) return;
+    // 节奏：段落之间停一下，大标题前后停久一点
+    const next = lc.segs[lc.i + 1];
+    await sleep(lc.segs[lc.i].head ? 700 : next?.head ? 1300 : 550);
+    if (token !== lc.token || !lc.playing) return;
+    lc.i++;
+  }
+}
+function lcUpdatePlay(){ $('#lcPlay').textContent = lc.playing ? '⏸ 暂停' : (lc.i > 0 ? '▶ 继续' : '▶ 开始讲解'); }
+function lcStop(){ lc.token++; lc.audio.pause(); speechSynthesis.cancel(); }
+function lcGo(k){
+  lcStop(); lc.i = Math.max(0, Math.min(k, Math.max(0, lc.segs.length - 1)));
+  lcMarkCurrent();
+  if (lc.playing) lcPump();
+  lcUpdatePlay();
+}
+
+$('#lectureBtn').onclick = () => {
+  if (!editor.value.trim()){ toast('先导入或粘贴一篇英文文章'); return; }
+  $('#lecture').hidden = false;
+  $('#lcEngine').value = lc.engine; $('#lcVoice').value = store.get('lcVoice','Kore'); $('#lcRate').value = store.get('lcRate','1');
+  $('#lcVoiceWrap').hidden = lc.engine !== 'gemini';
+  const key = editor.value.trim();
+  if (lc.article !== key){ lc.article = key; lcStop(); lc.playing = false; lcUpdatePlay(); lcGenerate(false); }
+};
+$('#lcClose').onclick = () => { lcStop(); lc.playing = false; lcUpdatePlay(); $('#lecture').hidden = true; };
+$('#lcPlay').onclick = () => {
+  if (lc.playing){ lc.playing = false; lc.audio.pause(); speechSynthesis.cancel(); lc.token++; lcUpdatePlay(); lcStatus('已暂停'); return; }
+  stopSpeak();
+  lc.playing = true; lcUpdatePlay(); lcPump();
+};
+$('#lcPrev').onclick = () => lcGo(lc.i - 1);
+$('#lcNext').onclick = () => lcGo(lc.i + 1);
+$('#lcText').addEventListener('click', e => { const el = e.target.closest('[data-i]'); if (el) lcGo(+el.dataset.i); });
+$('#lcRate').onchange = () => { store.set('lcRate', $('#lcRate').value); lc.audio.playbackRate = +$('#lcRate').value; };
+$('#lcEngine').onchange = () => { lc.engine = $('#lcEngine').value; store.set('lcEngine', lc.engine); $('#lcVoiceWrap').hidden = lc.engine !== 'gemini'; if (lc.playing) lcGo(lc.i); };
+$('#lcVoice').onchange = () => { store.set('lcVoice', $('#lcVoice').value); lc.cache.clear(); if (lc.playing) lcGo(lc.i); };
+$('#lcRegen').onclick = () => { lcStop(); lc.playing = false; lcUpdatePlay(); lcGenerate(true); };
 
 /* ---------------- 设置 ---------------- */
 const dlg = $('#settings');
