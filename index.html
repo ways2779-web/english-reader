@@ -70,7 +70,7 @@
   .sel-text.long{font-size:16px;font-weight:500}
   .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:99px;background:var(--accent-soft);color:var(--accent);margin-right:6px}
   .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
-  .phon{color:var(--muted);font-family:"Lucida Sans Unicode",sans-serif}
+  .phon{color:var(--ink);font-size:16px;font-family:"Lucida Sans Unicode",sans-serif}
   .sec{margin-top:16px}
   .sec h3{font-size:13px;color:var(--muted);font-weight:600;margin:0 0 6px;letter-spacing:.5px}
   .trans{font-size:16px}
@@ -338,6 +338,37 @@ async function gTranslate(text){
   if (!r.ok) throw new Error('Google 翻译请求失败 ' + r.status);
   return r.json();
 }
+function cleanIPA(t){
+  // 词典里常是窄式标音，转成学习者常见的写法：去掉送气/清化符号，闪音 ɾ 写成 t，ɹ 写成 r
+  let x = t.replace(/[\[\]\/]/g, '').replace(/ʰ|\u0325|\u0361|\u0303/g, '').replace(/ɾ/g, 't').replace(/ɹ/g, 'r').replace(/\./g, '').trim();
+  return x ? '/' + x + '/' : '';
+}
+async function usPhonetic(word){
+  if (!word) return null;
+  // 查不到时试试词根：-ness / -ly / -ment / -s / -ed / -ing
+  const tries = [word, ...[[/ness$/,''],[/ly$/,''],[/ment$/,''],[/ies$/,'y'],[/es$/,''],[/s$/,''],[/ied$/,'y'],[/ed$/,''],[/ed$/,'e'],[/ing$/,''],[/ing$/,'e']]
+    .filter(([re]) => re.test(word)).map(([re, to]) => word.replace(re, to)).filter(x => x.length > 2)];
+  for (const t of [...new Set(tries)]){
+    const r = await usPhoneticOne(t);
+    if (r && (r.ipa || r.audio)) return t === word ? r : { ...r, base: t };
+  }
+  return null;
+}
+async function usPhoneticOne(word){
+  const d = await dictLookup(word);
+  if (!Array.isArray(d)) return null;
+  const ps = d.flatMap(e => e.phonetics || []);
+  const us = ps.find(p => /[-_]us\.mp3$/i.test(p.audio || '') && p.text);
+  const usAudio = ps.find(p => /[-_]us\.mp3$/i.test(p.audio || ''))?.audio || '';
+  // 没有标明美音时，找带卷舌 r（ɹ ɚ ɝ）的那条，通常是美式
+  const rhotic = ps.find(p => p.text && /[ɹɚɝ]/.test(p.text) && !/[-_](uk|au)\.mp3$/i.test(p.audio || ''));
+  if (us || rhotic) return { ipa: cleanIPA((us || rhotic).text), region: '美', audio: usAudio };
+  // 只有一条标音时：没有英式特征（əʊ ɒ ɑː ɔː ɜː ɪə eə ʊə）的，美式读音相同，标「美」；否则如实标「英」
+  const any = ps.find(p => p.text && !/[-_]au\.mp3$/i.test(p.audio || ''));
+  if (!any) return { ipa: '', audio: usAudio };
+  const uk = /əʊ|ɒ|ɑː|ɔː|ɜː|ɪə|eə|ʊə/.test(any.text);
+  return { ipa: cleanIPA(any.text), region: uk ? '英' : '美', audio: usAudio };
+}
 async function dictLookup(word){
   const r = await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(word));
   if (!r.ok) return null;
@@ -361,7 +392,8 @@ function aiPrompt(text, context){
 原文语境："${context}"
 
 要求（用简洁的 Markdown，小标题用 ####，内容用短列表）：
-- 如果是单词/词组：语境中的意思、常见搭配和用法、易混淆点、2 个简单例句（英文例句单独一行，下一行写中文）。
+- 如果是单词：先写美式音标（IPA），再写语境中的意思、常见搭配和用法、易混淆点、2 个简单例句（英文例句单独一行，下一行写中文）。
+- 如果是词组：语境中的意思、常见搭配和用法、易混淆点、2 个简单例句（英文例句单独一行，下一行写中文）。
 - 如果是句子：自然的中文翻译、句子结构拆解（主干、从句、修饰成分）、重点语法、重点词汇。
 不要寒暄，直接讲。`;
 }
@@ -491,7 +523,8 @@ async function explain(text, context){
          : `<span class="small">在「⚙️ 设置」里填入 ${aiName(aiProvider())} API Key，就能看到语法拆解、用法和例句。</span>`}</div></div>`;
 
   // 1) Google 翻译
-  gTranslate(text).then(g => {
+  const gPromise = gTranslate(text);
+  gPromise.then(g => {
     if (req !== lastReq) return;
     const tr = (g.sentences||[]).map(s => s.trans).filter(Boolean).join('');
     $('#tr').classList.remove('loading');
@@ -520,12 +553,21 @@ async function explain(text, context){
     if (req === lastReq && $('#ctxTr')) $('#ctxTr').textContent = (g.sentences||[]).map(s => s.trans).filter(Boolean).join('');
   }).catch(()=>{});
 
-  // 2) 单词：音标（Free Dictionary）
+  // 2) 单词：美式音标（Free Dictionary 里带 -us 录音的那条），没有就用 Google 的美式注音
   if (words === 1){
-    dictLookup(text.toLowerCase()).then(d => {
-      if (req !== lastReq || !d) return;
-      const ph = d[0].phonetics?.find(p => p.text)?.text || d[0].phonetic;
-      if (ph) $('#phonRow').innerHTML = `<span class="phon">${esc(ph)}</span>`;
+    const w = text.toLowerCase().replace(/[^a-z'-]/g, '');
+    usPhonetic(w).then(async r => {
+      if (req !== lastReq) return;
+      let html = '';
+      if (r?.ipa) html = `<span class="phon"><b>${r.region}</b> ${esc(r.ipa)}</span>` + (r.base ? ` <span class="small">（词根 ${esc(r.base)}）</span>` : '');
+      else {
+        const g = await gPromise.catch(() => null);
+        const tl = g?.sentences?.find(x => x.src_translit)?.src_translit;
+        if (req !== lastReq) return;
+        if (tl) html = `<span class="phon" title="Google 的美式注音（不是国际音标）"><b>美</b> ${esc(tl)}</span>`;
+      }
+      if (r?.audio) html += ` <button class="icon" data-audio="${esc(r.audio)}" title="真人美式发音录音">🎙 真人美音</button>`;
+      if (html) $('#phonRow').innerHTML = html;
     }).catch(()=>{});
   }
 
@@ -540,6 +582,7 @@ async function explain(text, context){
 panel.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.close){ panel.classList.remove('open'); document.body.classList.remove('sheet-open'); return; }
+  if (b.dataset.audio){ stopSpeak(); audio = new Audio(b.dataset.audio); audio.play().catch(() => speak(current?.text || '')); return; }
   if (b.dataset.say) speak(b.dataset.say, !!b.dataset.slow);
   if (b.dataset.save){ addVocab(b.dataset.save, $('#tr')?.textContent || ''); b.textContent = '✅ 已加入'; }
 });
