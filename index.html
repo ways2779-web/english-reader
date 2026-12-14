@@ -79,6 +79,8 @@
   ul.defs li{margin:3px 0}
   .ex{color:var(--muted);font-style:italic}
   .ai{white-space:normal;font-size:14.5px}
+  .ai-h{display:flex;align-items:center;gap:8px}
+  .ai-btn{background:var(--accent);border-color:var(--accent);color:#fff;font-size:13px;font-weight:500}
   .ai h4{margin:12px 0 4px;font-size:14px}
   .ai p{margin:4px 0}
   .ai ul{margin:4px 0;padding-left:20px}
@@ -517,8 +519,10 @@ async function explain(text, context){
       <button class="icon" data-say="${esc(context.trim())}" title="朗读这句">🔊</button></div>
       <div id="ctxTr" class="small"></div></div>` : ''}
     <div id="dictSec"></div>
-    <div class="sec"><h3>AI 讲解</h3><div id="aiBox" class="ai">${
-      ai ? `<span class="loading">${aiName(ai)} 正在讲解…</span>`
+    <div class="sec"><h3 class="ai-h">AI 讲解 ${aiProvider() === 'none' ? '' :
+        `<button class="icon ai-btn" data-ai="1">✨ ${ai ? '开始 ' + aiName(ai) + ' 讲解' : '设置 AI 讲解'}</button>`}</h3>
+      <div id="aiBox" class="ai">${
+      ai ? '<span class="small">需要语法拆解、用法和例句时，点上面的按钮。</span>'
          : aiProvider() === 'none' ? '<span class="small">AI 讲解已关闭，可在「⚙️ 设置」里打开。</span>'
          : `<span class="small">在「⚙️ 设置」里填入 ${aiName(aiProvider())} API Key，就能看到语法拆解、用法和例句。</span>`}</div></div>`;
 
@@ -571,16 +575,33 @@ async function explain(text, context){
     }).catch(()=>{});
   }
 
-  // 3) AI 讲解
+  // 3) AI 讲解：点按钮才开始；讲过的直接显示（不再花额度）
+  aiTarget = { text, context, req };
   if (ai){
-    askAI(text, context, partial => { if (req === lastReq) $('#aiBox').innerHTML = md(partial); }).then(a => {
-      if (req === lastReq && a) $('#aiBox').innerHTML = md(a);
-    }).catch(e => { if (req===lastReq) $('#aiBox').innerHTML = `<span class="err">${esc(e.message)}</span>`; });
+    const cached = aiCache.get(ai + '\u0001' + text + '\u0001' + context);
+    if (cached){ $('#aiBox').innerHTML = md(cached); panel.querySelector('.ai-btn')?.remove(); }
   }
+}
+
+let aiTarget = null;
+function runAI(btn){
+  const ai = aiReady();
+  if (!ai){ $('#settingsBtn').click(); return; }
+  if (!aiTarget) return;
+  const { text, context, req } = aiTarget;
+  btn?.remove();
+  $('#aiBox').innerHTML = `<span class="loading">${aiName(ai)} 正在讲解…</span>`;
+  askAI(text, context, partial => { if (req === lastReq) $('#aiBox').innerHTML = md(partial); }).then(a => {
+    if (req === lastReq && a) $('#aiBox').innerHTML = md(a);
+  }).catch(e => {
+    if (req !== lastReq) return;
+    $('#aiBox').innerHTML = `<span class="err">${esc(e.message)}</span> <button class="icon" data-ai="1">重试</button>`;
+  });
 }
 
 panel.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.ai){ runAI(b); return; }
   if (b.dataset.close){ panel.classList.remove('open'); document.body.classList.remove('sheet-open'); return; }
   if (b.dataset.audio){ stopSpeak(); audio = new Audio(b.dataset.audio); audio.play().catch(() => speak(current?.text || '')); return; }
   if (b.dataset.say) speak(b.dataset.say, !!b.dataset.slow);
