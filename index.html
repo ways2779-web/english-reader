@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- Google 翻译的发音接口看到来源网址（Referer）会拒绝，所以整页不发送来源网址 -->
 <meta name="referrer" content="no-referrer">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#2f5bd3">
+<link rel="icon" type="image/png" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="英文阅读">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>英文阅读助手</title>
 <style>
   :root{
@@ -168,6 +176,7 @@
     <label><input type="checkbox" data-m="key"><span class="sw" style="background:#ffc9de"></span>重点句 <span id="cntKey"></span></label>
   </div>
   <span class="sp"></span>
+  <button id="installBtn" hidden title="把这个网页安装成 App，以后从桌面图标直接打开">📲 安装 App</button>
   <button id="settingsBtn">⚙️ 设置</button>
 </header>
 
@@ -207,6 +216,11 @@
   </div>
 </dialog>
 <div id="toast" hidden></div>
+<dialog id="installDlg">
+  <h3 style="margin-top:0">📲 安装到桌面</h3>
+  <div id="installHow"></div>
+  <div style="text-align:right;margin-top:14px"><button id="installOk" class="primary">知道了</button></div>
+</dialog>
 <section id="lecture" hidden aria-label="AI 全文讲解">
   <div class="lc-top">
     <b>🎓 AI 外刊精讲</b>
@@ -1474,6 +1488,36 @@ $('#setSave').onclick = () => {
 };
 
 setMode(true);
+
+/* ---------------- 安装成 App（PWA） ---------------- */
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let installEvt = null;
+const ua = navigator.userAgent;
+const isIOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+const isMacSafari = /Macintosh/.test(ua) && /Safari/.test(ua) && !/Chrome|Chromium|Edg\//.test(ua) && !isIOS;
+if ('serviceWorker' in navigator && location.protocol.startsWith('http'))
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('#installBtn').hidden = false; });
+window.addEventListener('appinstalled', () => { installEvt = null; $('#installBtn').hidden = true; toast('✅ 已安装！以后从桌面或主屏幕的「英文阅读」图标打开'); });
+if (!isStandalone() && (isIOS || isMacSafari)) $('#installBtn').hidden = false;   // Safari 没有安装弹窗，给出步骤说明
+$('#installBtn').onclick = async () => {
+  if (installEvt){
+    installEvt.prompt();
+    const { outcome } = await installEvt.userChoice;
+    if (outcome === 'accepted'){ installEvt = null; $('#installBtn').hidden = true; }
+    return;
+  }
+  $('#installHow').innerHTML = isIOS
+    ? `<p>iPhone / iPad 请用 <b>Safari</b> 打开本页，然后：</p>
+       <ol><li>点底部（iPad 在顶部）的 <b>分享</b> 按钮 <span style="font-size:18px">⎋</span></li>
+       <li>往下找到 <b>添加到主屏幕</b></li><li>点右上角 <b>添加</b></li></ol>
+       <p class="small">之后从主屏幕的「英文阅读」图标打开，就是全屏 App。注意：主屏幕 App 的数据（文章、生词本、Gemini Key）和 Safari 里是分开的，需要在 App 里重新填一次 Key。</p>`
+    : isMacSafari
+    ? `<p>Mac 上的 Safari：点菜单栏 <b>文件 → 添加到程序坞</b>，再点 <b>添加</b>。</p><p class="small">之后在程序坞和「应用程序」文件夹里都能打开。</p>`
+    : `<p>用 <b>Chrome</b> 或 <b>Edge</b> 打开本页，点地址栏右侧的 <b>安装</b> 图标（电脑屏幕带箭头），或者在浏览器菜单里选 <b>安装「英文阅读助手」</b> / <b>添加到主屏幕</b>。</p>`;
+  $('#installDlg').showModal();
+};
+$('#installOk').onclick = () => $('#installDlg').close();
 </script>
 </body>
 </html>
