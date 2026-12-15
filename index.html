@@ -1499,22 +1499,40 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http'))
   navigator.serviceWorker.register('sw.js').catch(() => {});
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('#installBtn').hidden = false; });
 window.addEventListener('appinstalled', () => { installEvt = null; $('#installBtn').hidden = true; toast('✅ 已安装！以后从桌面或主屏幕的「英文阅读」图标打开'); });
-if (!isStandalone() && (isIOS || isMacSafari)) $('#installBtn').hidden = false;   // Safari 没有安装弹窗，给出步骤说明
+const inApp = /MicroMessenger|WeChat|QQ\/|Weibo|DingTalk|Lark|Feishu|FBAN|FBAV|Instagram|Line\//i.test(ua);
+const isAndroid = /Android/i.test(ua);
+// 没装过就一直显示按钮：浏览器不给安装弹窗时，按钮会显示手动安装步骤
+if (!isStandalone()) $('#installBtn').hidden = false;
 $('#installBtn').onclick = async () => {
-  if (installEvt){
-    installEvt.prompt();
-    const { outcome } = await installEvt.userChoice;
-    if (outcome === 'accepted'){ installEvt = null; $('#installBtn').hidden = true; }
-    return;
+  if (installEvt && !inApp){
+    // 浏览器的安装弹窗每次只能用一次，用过就清掉；再点按钮时显示手动步骤
+    const evt = installEvt; installEvt = null;
+    try{
+      await evt.prompt();
+      const { outcome } = await evt.userChoice;
+      if (outcome === 'accepted') $('#installBtn').hidden = true;
+      return;
+    }catch{}
   }
-  $('#installHow').innerHTML = isIOS
+  $('#installHow').innerHTML = inApp
+    ? `<p>你现在是在 <b>微信 / QQ 等 App 里面</b>打开的网页，这里没法安装。</p>
+       <ol><li>点右上角 <b>···</b></li><li>选 <b>在浏览器打开</b>（iPhone 选 Safari，安卓选 Chrome）</li><li>在浏览器里再点「📲 安装 App」</li></ol>
+       <p class="small">网址：${location.origin + location.pathname}</p>`
+    : isIOS
     ? `<p>iPhone / iPad 请用 <b>Safari</b> 打开本页，然后：</p>
        <ol><li>点底部（iPad 在顶部）的 <b>分享</b> 按钮 <span style="font-size:18px">⎋</span></li>
        <li>往下找到 <b>添加到主屏幕</b></li><li>点右上角 <b>添加</b></li></ol>
        <p class="small">之后从主屏幕的「英文阅读」图标打开，就是全屏 App。注意：主屏幕 App 的数据（文章、生词本、Gemini Key）和 Safari 里是分开的，需要在 App 里重新填一次 Key。</p>`
     : isMacSafari
     ? `<p>Mac 上的 Safari：点菜单栏 <b>文件 → 添加到程序坞</b>，再点 <b>添加</b>。</p><p class="small">之后在程序坞和「应用程序」文件夹里都能打开。</p>`
-    : `<p>用 <b>Chrome</b> 或 <b>Edge</b> 打开本页，点地址栏右侧的 <b>安装</b> 图标（电脑屏幕带箭头），或者在浏览器菜单里选 <b>安装「英文阅读助手」</b> / <b>添加到主屏幕</b>。</p>`;
+    : isAndroid
+    ? `<p>安卓手机请用 <b>Chrome</b> 打开本页，然后：</p>
+       <ol><li>点右上角 <b>⋮</b> 菜单</li><li>选 <b>添加到主屏幕</b> 或 <b>安装应用</b></li><li>选 <b>安装</b></li></ol>
+       <p class="small">国产手机自带浏览器（华为、小米等）可能不支持，请换 Chrome 或 Edge。</p>`
+    : `<p>电脑上请用 <b>Chrome</b> 或 <b>Edge</b> 打开本页，任选一种：</p>
+       <ol><li>点地址栏最右边的 <b>安装图标</b>（一个小电脑屏幕带向下箭头），再点 <b>安装</b>；</li>
+       <li>或者点右上角 <b>⋮</b> 菜单 → <b>投放、保存和分享</b> → <b>将网页作为应用安装…</b>（Edge：<b>⋯ → 应用 → 将此站点作为应用安装</b>）。</li></ol>
+       <p class="small">如果之前点过「取消」，Chrome 会暂时不再弹出安装窗口，用上面第 2 种方法就行。已经装过的话，在 Chrome 地址栏输入 chrome://apps 可以看到它。</p>`;
   $('#installDlg').showModal();
 };
 $('#installOk').onclick = () => $('#installDlg').close();
